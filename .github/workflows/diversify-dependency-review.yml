@@ -1,0 +1,16 @@
+name: Review dependency candidates
+on:
+  pull_request:
+    paths: ['.github/workflows/diversify-dependency-review.yml']
+permissions: {}
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Inspect compatible package releases without installing
+        run: |
+          for spec in dompurify@3.4 cross-spawn@7 tar@7 ws@8 minimatch@10 minimatch@11 glob@13; do
+            echo "$spec"
+            npm view "$spec" version dist.integrity dependencies engines --json | node -e 'let r=JSON.parse(require("fs").readFileSync(0,"utf8")); console.log(JSON.stringify([r].flat().slice(-2)))'
+          done
