@@ -30,6 +30,7 @@ async function hydrate(blockers=true, preview?: (body:Record<string,unknown>)=>P
   const globals:Record<string,unknown>={window:dom.window,document:dom.window.document,navigator:dom.window.navigator,localStorage:dom.window.localStorage,sessionStorage:dom.window.sessionStorage,HTMLElement:dom.window.HTMLElement,HTMLInputElement:dom.window.HTMLInputElement,HTMLTextAreaElement:dom.window.HTMLTextAreaElement,Element:dom.window.Element,Node:dom.window.Node,MutationObserver:dom.window.MutationObserver,Event:dom.window.Event,MouseEvent:dom.window.MouseEvent,IS_REACT_ACT_ENVIRONMENT:true,fetch:server.fetch};
   for(const [key,value] of Object.entries(globals)){descriptors.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{value,writable:true,configurable:true});}
   const originalUrl=process.env.NEXT_PUBLIC_API_URL;process.env.NEXT_PUBLIC_API_URL='http://synthetic.invalid/api';dom.window.localStorage.setItem('authToken','synthetic-owner-token');
+  dom.window.localStorage.setItem('user',JSON.stringify({id:'synthetic-owner'}));
   const {WorkspaceWorkflow}=await import('../components/project/WorkspaceWorkflow');
   const {hydrateRoot}=await import('react-dom/client');
   const element=React.createElement(WorkspaceWorkflow,{projectId:'synthetic'}),container=dom.window.document.getElementById('root')!;
@@ -44,7 +45,13 @@ async function hydrate(blockers=true, preview?: (body:Record<string,unknown>)=>P
   const profile=()=>{const found=[...container.querySelectorAll('label')].find(l=>l.textContent?.includes('VAL-ONE'))?.querySelector<HTMLInputElement>('input[type=checkbox]');assert.ok(found,'profile checkbox missing');return found;};
   const resolve=async(id:string)=>{const field=container.querySelector('[aria-label="Question '+id+'"]');assert.ok(field,'question missing: '+id);await click(button('Resolve',field.parentElement!));};
   const forbidden=()=>server.calls.filter(c=>/\/(?:claim|dispatch|authorize|implement|publish|generate|materialize)(?:\/|$)/.test(c.path));
-  return {server,dom,container,button,click,input,changeField,textField,profile,resolve,hydrationErrors,forbidden,async close(){await act(async()=>{root!.unmount();});dom.window.close();for(const [key,descriptor] of descriptors){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key);}if(originalUrl===undefined)delete process.env.NEXT_PUBLIC_API_URL;else process.env.NEXT_PUBLIC_API_URL=originalUrl;}};
+  return {server,dom,container,button,click,input,changeField,textField,profile,resolve,hydrationErrors,forbidden,
+    async reopen(){
+      await act(async()=>{root.unmount();});
+      container.innerHTML=renderToString(element);
+      await act(async()=>{root=hydrateRoot(container,element,{onRecoverableError:e=>hydrationErrors.push(e)});});
+    },
+    async close(){await act(async()=>{root!.unmount();});dom.window.close();for(const [key,descriptor] of descriptors){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else Reflect.deleteProperty(globalThis,key);}if(originalUrl===undefined)delete process.env.NEXT_PUBLIC_API_URL;else process.env.NEXT_PUBLIC_API_URL=originalUrl;}};
 }
 
 test('hydrated schema2 keeps shared editing, immutable saves, blocker recovery and fresh baseline previews',async()=>{
@@ -228,3 +235,28 @@ test('native owner UI requires bounded confirmation, returns honest evidence, an
     await active.click(active.button('Save recovery observation'));assert.equal(record.recoveryObservations[0].repeatedContextCount,0);assert.equal(record.recoveryObservations[0].measurementClass,'OWNER_REPORTED');assert.deepEqual(active.forbidden(),[]);
   }finally{await active.close();}
 });
+for (const first of ["Main", "Architecture"]) {
+  test("saving " + first + " preserves the other editor on refresh and reopen", async () => {
+    const h = await hydrate(false);
+    try {
+      await h.changeField("Purpose", "Independent purpose");
+      await h.changeField("Architecture overview", "Independent architecture");
+      await h.input('[aria-label="Reason for document change"]', "Main edits");
+      await h.input('[aria-label="Architecture change reason"]', "Architecture edits");
+      await h.click(h.button("Save " + first + " version"));
+      assert.equal(h.server.calls.find(c => c.path === "/documents")?.body?.reason, first + " edits");
+      assert.equal(h.server.currentMain().version, first === "Main" ? 2 : 1);
+      assert.equal(h.server.currentArchitecture().version, first === "Architecture" ? 2 : 1);
+      assert.equal(h.textField("Purpose").value, "Independent purpose");
+      assert.equal(h.textField("Architecture overview").value, "Independent architecture");
+      await h.reopen();
+      assert.equal(h.textField("Purpose").value, "Independent purpose");
+      assert.equal(h.textField("Architecture overview").value, "Independent architecture");
+      await h.click(h.button("Discard unsaved document edits"));
+      await h.reopen();
+      assert.equal(h.textField("Purpose").value, h.server.currentMain().content.purpose);
+      assert.equal(h.textField("Architecture overview").value, h.server.currentArchitecture().content.overview);
+      assert.deepEqual(h.hydrationErrors, []);
+    } finally { await h.close(); }
+  });
+}

@@ -63,6 +63,9 @@ function toBackendStatus(s: string): string {
 }
 
 function mapTask(t: any, projectId: string): Task {
+  if (!t?.id || typeof t.title !== "string" || (t.projectId && t.projectId !== projectId)) {
+    throw new Error("Task response did not match the project");
+  }
   return {
     id: t.id,
     title: t.title,
@@ -82,6 +85,7 @@ function mapTask(t: any, projectId: string): Task {
 
 // Map backend project row → frontend Project shape
 function mapProject(p: any): Project {
+  if (!p?.id || typeof p.name !== "string") throw new Error("Invalid project response");
   return {
     id: p.id,
     name: p.name,
@@ -143,7 +147,8 @@ export const projectApi = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`POST /projects failed: ${res.status}`);
-    const { data } = await res.json();
+    const { data, success } = await res.json();
+    if (success === false) throw new Error("Write could not be confirmed");
     return mapProject(data);
   },
 
@@ -226,7 +231,8 @@ export const projectApi = {
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`PUT /projects/${id} failed: ${res.status}`);
-    const { data } = await res.json();
+    const { data, success } = await res.json();
+    if (success === false || data?.id !== id) throw new Error("Write could not be confirmed");
     return mapProject(data);
   },
 
@@ -261,7 +267,8 @@ export const projectApi = {
       body: JSON.stringify({ ...payload, status: payload.status ? toBackendStatus(payload.status) : undefined }),
     });
     if (!res.ok) throw new Error(`POST task failed: ${res.status}`);
-    const { data } = await res.json();
+    const { data, success } = await res.json();
+    if (success === false) throw new Error("Write could not be confirmed");
     return mapTask(data, projectId);
   },
 
@@ -279,7 +286,8 @@ export const projectApi = {
       body: JSON.stringify({ ...payload, status: payload.status ? toBackendStatus(payload.status) : undefined }),
     });
     if (!res.ok) throw new Error(`PUT task failed: ${res.status}`);
-    const { data } = await res.json();
+    const { data, success } = await res.json();
+    if (success === false || data?.id !== taskId) throw new Error("Write could not be confirmed");
     return mapTask(data, projectId);
   },
 
