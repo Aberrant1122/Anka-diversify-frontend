@@ -262,7 +262,8 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
       if (json === "{}") sessionStorage.removeItem(cache.current.key);
       else sessionStorage.setItem(cache.current.key, json);
     } catch {
-      setRecoveryWarning("Draft recovery is unavailable. Copy unsaved changes before leaving.");
+      cache.current.key = null;
+      queueMicrotask(() => setRecoveryWarning("Draft recovery is unavailable. Copy unsaved changes before leaving."));
     }
   }, [view, main, architecture, brief, conflicts]);
   const fetchSnapshot = useCallback(
@@ -600,7 +601,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
     );
   const dirtyMain = JSON.stringify(main) !== JSON.stringify(mainRevision?.content ?? null);
   const dirtyArch = JSON.stringify(architecture) !== JSON.stringify(archRevision?.content ?? null);
-  const dirtyBrief = brief !== (mainRevision?.content as MainDocument | undefined)?.brief && !!(mainRevision || brief);
+  const dirtyBrief = brief !== ((mainRevision?.content as MainDocument | undefined)?.brief ?? "");
   const conflicted = Object.keys(conflicts).length > 0;
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-6xl">

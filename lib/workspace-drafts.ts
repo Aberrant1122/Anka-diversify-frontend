@@ -30,12 +30,21 @@ export function collectDrafts(view: WorkspaceView, editor: Editor): Drafts {
   return { main: capture("main"), architecture: capture("architecture"), brief: capture("brief") };
 }
 
+// Server storage may return object keys in a different order after a save.
+function equivalent(a: unknown, b: unknown) {
+  const ordered = (_key: string, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)))
+      : value;
+  return JSON.stringify(a, ordered) === JSON.stringify(b, ordered);
+}
+
 export function restoreDrafts(view: WorkspaceView, drafts: Drafts) {
   const { editor, bases } = serverEditor(view);
   const conflicts: Drafts = {};
   function restore<K extends DraftField>(field: K) {
     const entry = drafts[field];
-    if (!entry || JSON.stringify(entry.value) === JSON.stringify(editor[field])) return;
+    if (!entry || equivalent(entry.value, editor[field])) return;
     if (entry.base !== bases[field]) {
       conflicts[field] = entry;
       return;
