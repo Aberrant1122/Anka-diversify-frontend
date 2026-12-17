@@ -1,0 +1,44 @@
+"use client";
+import {useRef,useState} from "react";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {workspaceRequest} from "@/lib/workspace-api";
+import type {NativeRecord} from "./NativeAssignmentPanel";
+
+const labels:Record<string,string>={active:"Resume",blocked:"Mark blocked",reassigned:"Transfer session",review:"Submit for review",changes:"Request changes",approved:"Approve implementation",deployed:"Record deployment",closed:"Accept outcome and close",cancelled:"Cancel and release scope"};
+const fields=["pull","checks","deployment","environment","migration","rollback"];
+export function Review({record,projectId,version,disabled,refresh}:{record:NativeRecord;projectId:string;version:number;disabled:boolean;refresh:()=>Promise<void>}){
+ const [choice,choose]=useState(""),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
+ const attempt=useRef({key:"",body:""});
+ const actions=record.actions||[];
+ const save=async(form:HTMLFormElement)=>{
+  if(busy||disabled)return;
+  setBusy(true);setMsg("");
+  try{
+   const data=new FormData(form),read=(k:string)=>String(data.get(k)||"").trim();
+   const release=choice==="deployed"?record.repositoryCommits.map(({repositoryId,commits},i)=>({repositoryId,commit:commits[0],...Object.fromEntries(fields.map(k=>[k,read(k+i)]))})):[];
+   const payload={expectedStateVersion:version,state:choice,session:read("session"),note:read("note"),release};
+   const body=JSON.stringify(payload);
+   if(attempt.current.body!==body)attempt.current={body,key:crypto.randomUUID()};
+   await workspaceRequest(projectId,"/native-assignments/"+record.id+"/decision",{...payload,idempotencyKey:attempt.current.key});
+   await refresh();choose("");setMsg("Decision recorded");
+  }catch(e){setMsg(e instanceof Error?e.message:"Refresh to confirm the decision before retrying");}finally{setBusy(false);}
+ };
+ return <section className="space-y-3 rounded-lg border bg-muted/20 p-4">
+ <p className="text-sm font-semibold uppercase tracking-wide">{record.state||"Assignment"} · {record.session||record.context.sessionReference}</p>
+ {record.history?.map(h=><details key={h.version}><summary>{h.state} · {h.at}</summary><p className="break-words">{h.note} · {h.session}</p>
+ {h.release.map(r=><dl key={r.repositoryId} className="break-all">{Object.entries(r).map(([k,v])=><div key={k}><dt className="font-medium">{k}</dt><dd>{v}</dd></div>)}</dl>)}</details>)}
+ {actions.length>0&&<form onSubmit={e=>{e.preventDefault();void save(e.currentTarget);}}>
+ <fieldset className="space-y-2" disabled={busy||disabled}>
+ <select aria-label="Next decision" className="w-full rounded border bg-background p-2" value={choice} onChange={e=>choose(e.target.value)}>
+ <option value="">Choose next action</option>{actions.map(k=><option key={k} value={k}>{labels[k]}</option>)}</select>
+ {choice&&<div key={choice} className="space-y-2">
+ {choice==="reassigned"&&<Input name="session" placeholder="New session reference" required/>}
+ {choice==="deployed"&&record.repositoryCommits.map((r,i)=><fieldset key={r.repositoryId}><legend className="break-all">{r.repositoryId} · {r.commits[0]}</legend>
+ {fields.map((k,j)=><label key={k} className="block">{["GitHub pull request URL","Passing checks reference","Deployment ID","Environment","Migration result or none","Rollback reference"][j]}<Input required name={k+i} maxLength={350}/></label>)}</fieldset>)}
+ <textarea className="w-full rounded border bg-background p-2" required name="note" maxLength={2000} placeholder={choice==="closed"?"What did you test on the deployed version?":"Decision and supporting evidence"}/>
+ <label className="block"><input required type="checkbox"/> I confirm this owner-reported action. It does not execute or publish code.</label>
+ <Button type="submit">{labels[choice]}</Button></div>}
+ </fieldset></form>}
+ {msg&&<p role="status">{msg}</p>}</section>;
+}

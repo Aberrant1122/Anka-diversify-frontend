@@ -2,6 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useAuth } from "@/context/AuthContext";
 import { inviteApi } from "@/lib/invite-api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,7 @@ import { Globe, Lock, User } from "lucide-react";
 export default function AcceptInvitePage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
   const router = useRouter();
+  const { login } = useAuth();
 
   const [invite, setInvite] = useState<{ email: string; role: string; department?: string; invitedBy: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -42,9 +44,11 @@ export default function AcceptInvitePage({ params }: { params: Promise<{ token: 
         name: form.name,
         password: form.password,
       });
-      localStorage.setItem("token", jwt);
-      localStorage.setItem("userId", user.id);
-      router.push("/dashboard");
+      if (!jwt || !user?.id || !user.email || !user.role) {
+        throw new Error("Sign-in could not be confirmed. Please sign in with your new account.");
+      }
+      login(jwt, { ...user, name: user.name || form.name });
+      router.replace("/development/projects");
     } catch (e: any) {
       setError(e.message);
     } finally {

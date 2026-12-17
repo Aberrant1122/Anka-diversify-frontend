@@ -47,14 +47,17 @@ export default function ProjectsPage() {
   const [projectsList, setProjectsList] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
+  const [listError, setListError] = useState("");
+  const [deleteError, setDeleteError] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
 
-  // Fetch projects from backend on mount; fall back to mock data if unavailable
   useEffect(() => {
     projectApi
       .getAll()
-      .then((backendProjects) => setProjectsList(backendProjects))
-      .catch(() => { })
+      .then((rows) => setProjectsList((current) => [
+        ...current, ...rows.filter((row) => !current.some((item) => item.id === row.id)),
+      ]))
+      .catch(() => setListError("Could not load all projects. Reload to try again."))
       .finally(() => setLoading(false));
   }, []);
 
@@ -75,31 +78,27 @@ export default function ProjectsPage() {
     priority: string;
     teamLead?: string;
   }) => {
-    try {
-      const created = await projectApi.create({
-        name: projectData.name,
-        description: projectData.description,
-        phase: projectData.phase,
-        priority: projectData.priority,
-        githubUrl: projectData.githubUrl || undefined,
-        githubToken: projectData.githubToken,
-      });
-
-      setProjectsList((prev) => [created, ...prev]);
-    } catch (error) {
-      console.error("Failed to create project:", error);
-    }
+    const created = await projectApi.create({
+      name: projectData.name.trim(),
+      description: projectData.description,
+      phase: projectData.phase,
+      priority: projectData.priority,
+      githubUrl: projectData.githubUrl || undefined,
+      githubToken: projectData.githubToken,
+    });
+    setProjectsList((prev) => [created, ...prev.filter((p) => p.id !== created.id)]);
   };
 
   const handleConfirmDelete = async () => {
     if (!projectToDelete) return;
     setIsDeleting(true);
+    setDeleteError("");
     try {
       await projectApi.delete(projectToDelete.id);
       setProjectsList((prev) => prev.filter((p) => p.id !== projectToDelete.id));
       setProjectToDelete(null);
-    } catch (error) {
-      console.error("Failed to delete project:", error);
+    } catch {
+      setDeleteError("Could not confirm deletion. Check the project and try again.");
     } finally {
       setIsDeleting(false);
     }
@@ -132,6 +131,7 @@ export default function ProjectsPage() {
           onAddProject={handleAddProject}
         />
 
+        {listError && <p role="alert" className="text-destructive">{listError}</p>}
         {loading ? (
           <div className="flex items-center justify-center py-20 text-muted-foreground text-sm">
             Loading projects...
@@ -146,7 +146,7 @@ export default function ProjectsPage() {
             getTaskStats={getTaskStats}
             onDeleteProject={(id) => {
               const target = projectsList.find((p) => p.id === id);
-              if (target) setProjectToDelete(target);
+              if (target) { setDeleteError(""); setProjectToDelete(target); }
             }}
           />
         ) : (
@@ -159,7 +159,7 @@ export default function ProjectsPage() {
             getTaskStats={getTaskStats}
             onDeleteProject={(id) => {
               const target = projectsList.find((p) => p.id === id);
-              if (target) setProjectToDelete(target);
+              if (target) { setDeleteError(""); setProjectToDelete(target); }
             }}
           />
         )}
@@ -183,6 +183,7 @@ export default function ProjectsPage() {
             <div className="py-2 text-sm text-foreground">
               Are you sure you want to delete <span className="font-semibold text-destructive">{projectToDelete?.name}</span>? All associated tasks, files, sprints, and repository history will be permanently deleted.
             </div>
+            {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
             <AlertDialogFooter>
               <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
               <AlertDialogAction
