@@ -52,7 +52,7 @@ function NativeAssignmentCard({record,projectId,version,disabled,refresh}:{recor
     <Button disabled={busy} onClick={copy}>Copy recovery packet</Button>
     <details><summary>Return criterion evidence</summary>
       <p>Paste the receipt returned by the native session. A passed check must identify the same implementation and tested commit. Commands and output are recorded; nothing is executed here.</p>
-      <fieldset disabled={!record.editable||busy||disabled} className="space-y-2">
+      <fieldset disabled={record.editable===false||busy||disabled} className="space-y-2">
         <p>Prepare a receipt from your test result. Never include credentials.</p>
         <select aria-label="Criterion" id={"criterion-"+record.id}>{record.criteria.map(c=><option key={c.criterionId}>{c.criterionId}</option>)}</select>
         <select aria-label="Repository" id={"repo-"+record.id}>{record.context.packet.repositoryBinding.repositories.filter(r=>record.context.files.some(f=>f.repositoryId===r.id)).map(r=><option key={r.id}>{r.id}</option>)}</select>
@@ -67,7 +67,7 @@ function NativeAssignmentCard({record,projectId,version,disabled,refresh}:{recor
         }}>Prepare receipt</Button>
       </fieldset>
       <label>Criterion receipt JSON<Textarea aria-label={"Criterion receipt for "+record.id} rows={12} value={receipt} onChange={e=>setReceipt(e.target.value)}/></label>
-      <Button disabled={disabled||busy||!record.editable||!record.authorityCurrent} onClick={()=>mutate("evidence")}>Save owner-reported receipt</Button>
+      <Button disabled={disabled||busy||record.editable===false||!record.authorityCurrent} onClick={()=>mutate("evidence")}>Save owner-reported receipt</Button>
     </details>
     <details><summary>Record a recovery observation</summary>
       <p>Report an actual session recovery. Counts are owner-reported, not automatically measured.</p>
