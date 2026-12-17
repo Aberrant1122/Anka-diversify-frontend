@@ -6,6 +6,29 @@ import {workspaceRequest} from "@/lib/workspace-api";
 import type {NativeRecord} from "./NativeAssignmentPanel";
 
 const labels:Record<string,string>={active:"Resume",blocked:"Mark blocked",reassigned:"Transfer session",review:"Submit for review",changes:"Request changes",approved:"Approve implementation",deployed:"Record deployment",closed:"Accept outcome and close",cancelled:"Cancel and release scope"};
+import {inspectRelease} from "@/lib/github-release";
+function Inspect({index,commit}:{index:number;commit:string}){
+ const [message,show]=useState(""),[pending,wait]=useState(false);
+ return <div className="my-2">
+ <Button type="button" variant="outline" disabled={pending} onClick={async e=>{
+  const form=e.currentTarget.form;if(!form)return;
+  const input=(key:string)=>form.elements.namedItem(key+index) as HTMLInputElement;
+  const url=input("pull").value.trim();
+  wait(true);show("Reading public GitHub records…");
+  try{
+    const evidence=await inspectRelease(url,commit);
+    if(!form.isConnected||input("pull")?.value.trim()!==url){show("URL changed. Check again.");return;}
+    if(!input("checks").value)input("checks").value=evidence.checks;
+    if(evidence.deployment&&!input("deployment").value&&!input("environment").value){
+      input("deployment").value=evidence.deployment;
+      input("environment").value=evidence.environment;
+    }
+    show(evidence.summary);
+  }catch(err){show(err instanceof Error?err.message:"Unable to read GitHub");}
+  finally{wait(false);}
+ }}>Check public GitHub PR</Button>
+ <p role="status" className="text-sm">{message}</p></div>
+}
 const fields=["pull","checks","deployment","environment","migration","rollback"];
 export function Review({record,projectId,version,disabled,refresh}:{record:NativeRecord;projectId:string;version:number;disabled:boolean;refresh:()=>Promise<void>}){
  const [choice,choose]=useState(""),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
@@ -35,7 +58,7 @@ export function Review({record,projectId,version,disabled,refresh}:{record:Nativ
  {choice&&<div key={choice} className="space-y-2">
  {choice==="reassigned"&&<Input name="session" placeholder="New session reference" required/>}
  {choice==="deployed"&&record.repositoryCommits.map((r,i)=><fieldset key={r.repositoryId}><legend className="break-all">{r.repositoryId} · {r.commits[0]}</legend>
- {fields.map((k,j)=><label key={k} className="block">{["GitHub pull request URL","Passing checks reference","Deployment ID","Environment","Migration result or none","Rollback reference"][j]}<Input required name={k+i} maxLength={350}/></label>)}</fieldset>)}
+ {fields.map((k,j)=><label key={k} className="block">{["GitHub pull request URL","Passing checks reference","Deployment ID","Environment","Migration result or none","Rollback reference"][j]}<Input required name={k+i} maxLength={350}/></label>)}<Inspect index={i} commit={r.commits[0]}/></fieldset>)}
  <textarea className="w-full rounded border bg-background p-2" required name="note" maxLength={2000} placeholder={choice==="closed"?"What did you test on the deployed version?":"Decision and supporting evidence"}/>
  <label className="block"><input required type="checkbox"/> I confirm this owner-reported action. It does not execute or publish code.</label>
  <Button type="submit">{labels[choice]}</Button></div>}
