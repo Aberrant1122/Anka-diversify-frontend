@@ -633,6 +633,20 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         </p>
       )}
       <div className="contents" inert={conflicted}>
+      <section aria-label="Engineering Workshop" className="rounded-xl border p-5 space-y-3">
+        <h3 className="text-lg font-semibold">Engineering Workshop</h3>
+        <p className="text-sm">Discovery · Requirements · Implementation · Review · Release</p>
+        <div className="grid gap-3 sm:grid-cols-3">{["Feature","Bug fix","Integration","Migration","Incident","Maintenance"].map(kind=>
+          <Button key={kind} variant="outline" type="button" disabled={busy||!!brief.trim()} onClick={()=>setBrief([kind,"Affected users and problem","Current behavior","Expected outcome","Scope and exclusions","Systems and dependencies","Acceptance tests","Release and rollback",...kind==="Migration"?["Backup and restore test","Data reconciliation"]:kind==="Bug fix"?["Reproduction steps","Regression test"]:kind==="Integration"?["Access and failure handling"]:kind==="Incident"?["Impact and containment"]:["User journey"]].join("\n\n"))}>{kind}</Button>)}</div>
+        <p className="text-sm">Templates start an empty brief. Continue your existing brief below.</p>
+        {main&&<p>{main.requirements.length} requirements · {main.questions.filter(q=>q.blocking).length} blocking questions · {main.decisions.length} decisions</p>}
+        {architecture?.schemaVersion===1&&architecture.units.map(unit=><details key={unit.id}>
+          <summary>{unit.title} · {unit.dependsOn.length?"Depends on "+unit.dependsOn.join(", "):"No dependencies"}</summary>
+          <p>{unit.repositoryId} · {unit.requirementIds.join(", ")}</p>
+          <p>{unit.files.map(f=>f.action+" "+f.path).join(", ")}</p>
+          <p>Checks · {unit.checks.map(c=>c.criterionId).join(", ")}</p>
+        </details>)}
+      </section>
       <section aria-label="Draft handoff preview" className="space-y-3 rounded-lg border p-4">
         <h3 className="font-semibold">Draft handoff preview</h3>
         <p>Select saved criteria to review a version-bound draft. This does not authorize execution or create a run.</p>

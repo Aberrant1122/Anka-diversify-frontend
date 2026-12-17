@@ -5,9 +5,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ArchitectureDocument, DraftHandoffPreview, WorkspaceView, workspaceRequest } from "@/lib/workspace-api";
 
+import {Review} from "./EngineeringReview";
 type NativeFile = {repositoryId:string;path:string;action:string};
-type NativeRecord = {
-  id:string; createdBy:string; authorityCurrent:boolean; accepted:false;
+export type NativeRecord = {
+  id:string; createdBy:string; authorityCurrent:boolean; accepted:boolean;state:string;session:string;actions:string[];editable:boolean;repositoryCommits:{repositoryId:string;commits:string[]}[];history:{state:string;note:string;at:string;version:number;session:string;release:Record<string,string>[]}[];
   context:{packet:DraftHandoffPreview;files:NativeFile[];sessionReference:string;authorizationNote:string;authorizedBy:string;providerDispatchAuthorized:false};
   criteria:{criterionId:string;description:string;status:string}[];
   evidence:{id:string;evidenceClass:string;receipt:{criterionId:string;commit:string|null;testedCommit:string|null;status:string}}[];
@@ -38,20 +39,35 @@ function NativeAssignmentCard({record,projectId,version,disabled,refresh}:{recor
   };
   return <article aria-label={"Native assignment "+record.id} className="space-y-3 rounded border p-3">
     <h4 className="font-medium">Manual assignment {record.id}</h4>
+    <Review key={version} {...{record,projectId,version,disabled:disabled||busy,refresh}}/>
     <p>Authorized owner: {record.context.authorizedBy} · Original session: {record.context.sessionReference}</p>
     <p>{record.authorityCurrent?"Current document authority":"STALE — documents changed; stop native work"}</p>
     <p>Main {record.context.packet.documents.main.id} · Architecture {record.context.packet.documents.architecture.id}</p>
     <ul>{record.context.files.map(f=><li key={f.repositoryId+f.path}>{f.action} {f.path} · {f.repositoryId}</li>)}</ul>
     <ul>{record.context.packet.repositoryBinding.repositories.map(r=><li key={r.id}>Baseline {r.id}: {r.baseline}</li>)}</ul>
-    <p>Owner-reported evidence. Independent verification: {record.independentVerification}. Acceptance pending.</p>
+    <p>Owner-reported evidence. Independent verification: {record.independentVerification}. {record.accepted?"Accepted by owner.":"Owner acceptance outstanding."}</p>
     <ul>{record.criteria.map(c=><li key={c.criterionId}>{c.criterionId}: {c.status} — {c.description}</li>)}</ul>
     <p>{record.nextDecision}</p>
     {record.evidence.map(e=><p key={e.id}>{e.receipt.criterionId} · {e.evidenceClass} · commit {e.receipt.commit||"not supplied"} · tested {e.receipt.testedCommit||"not run"}</p>)}
     <Button disabled={busy} onClick={copy}>Copy recovery packet</Button>
     <details><summary>Return criterion evidence</summary>
       <p>Paste the receipt returned by the native session. A passed check must identify the same implementation and tested commit. Commands and output are recorded; nothing is executed here.</p>
+      <fieldset disabled={!record.editable||busy||disabled} className="space-y-2">
+        <p>Prepare a receipt from your test result. Never include credentials.</p>
+        <select aria-label="Criterion" id={"criterion-"+record.id}>{record.criteria.map(c=><option key={c.criterionId}>{c.criterionId}</option>)}</select>
+        <select aria-label="Repository" id={"repo-"+record.id}>{record.context.packet.repositoryBinding.repositories.filter(r=>record.context.files.some(f=>f.repositoryId===r.id)).map(r=><option key={r.id}>{r.id}</option>)}</select>
+        <Input id={"commit-"+record.id} placeholder="Tested commit SHA"/>
+        <Input id={"command-"+record.id} placeholder="Test command"/>
+        <Input id={"exit-"+record.id} type="number" placeholder="Exit code (0 for passed)"/>
+        <Button type="button" onClick={()=>{
+          const read=(k:string)=>(document.getElementById(k+"-"+record.id) as HTMLInputElement).value.trim();
+          const repositoryId=read("repo"),commit=read("commit"),exitCode=Number(read("exit"));
+          if(!read("exit")||!read("command")||!commit){setMessage("Enter a commit, command and exit code.");return;}
+          setReceipt(JSON.stringify({criterionId:read("criterion"),repositoryId,baseline:record.context.packet.repositoryBinding.repositories.find(r=>r.id===repositoryId)?.baseline,commit,testedCommit:commit,status:exitCode===0?"PASSED":"FAILED",check:{command:read("command").split(/\s+/),exitCode,stdout:"",stderr:""},evidenceLabel:"OWNER_REPORTED"},null,2));
+        }}>Prepare receipt</Button>
+      </fieldset>
       <label>Criterion receipt JSON<Textarea aria-label={"Criterion receipt for "+record.id} rows={12} value={receipt} onChange={e=>setReceipt(e.target.value)}/></label>
-      <Button disabled={disabled||busy||!record.authorityCurrent} onClick={()=>mutate("evidence")}>Save owner-reported receipt</Button>
+      <Button disabled={disabled||busy||!record.editable||!record.authorityCurrent} onClick={()=>mutate("evidence")}>Save owner-reported receipt</Button>
     </details>
     <details><summary>Record a recovery observation</summary>
       <p>Report an actual session recovery. Counts are owner-reported, not automatically measured.</p>
