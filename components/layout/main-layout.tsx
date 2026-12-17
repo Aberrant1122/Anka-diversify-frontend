@@ -1,5 +1,6 @@
 "use client"
 
+import { PeopleLinks } from "./people-links"
 import { Sidebar } from "./sidebar"
 import { Header } from "./header"
 
@@ -15,6 +16,7 @@ export function MainLayout({ children, title, breadcrumb }: MainLayoutProps) {
       <Sidebar />
       <div className="lg:pl-64">
         <Header title={title} breadcrumb={breadcrumb} />
+        <PeopleLinks />
         <main className="p-4 sm:p-6">{children}</main>
       </div>
     </div>

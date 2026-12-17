@@ -173,7 +173,7 @@ export default function UsersPage() {
                                 </AvatarFallback>
                               </Avatar>
                               <div>
-                                <p className="text-sm font-medium">{user.name || "—"}</p>
+                                <p className="text-sm font-medium">{user.name || "—"}</p><small className="select-all">ID · {user.id}</small>
                                 <p className="text-xs text-muted-foreground">{user.email}</p>
                               </div>
                             </div>
