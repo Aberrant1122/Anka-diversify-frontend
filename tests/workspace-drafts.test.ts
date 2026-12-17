@@ -47,3 +47,16 @@ test("unsaved brief and first architecture draft survive when no prior architect
   const recovered = restoreDrafts(view, readDrafts(JSON.stringify(collectDrafts(view, editor))));
   assert.deepEqual(recovered.editor, editor);
 });
+
+import {inspectRelease} from "../lib/github-release";
+test("GitHub evidence requires the tested head, current checks and a matching deployment",async()=>{
+ const sha="a".repeat(40),merge="b".repeat(40),url="https://github.com/example/app/pull/1";
+ const mock=(items:unknown[])=>async()=>Response.json(items.shift());
+ const pr={merged:true,head:{sha},merge_commit_sha:merge};
+ const checks={total_count:1,check_runs:[{head_sha:sha,conclusion:"success"}]};
+ await assert.rejects(inspectRelease(url,merge,mock([pr])),/differs/);
+ await assert.rejects(inspectRelease(url,sha,mock([pr,{...checks,total_count:2}])),/incomplete/);
+ assert.equal((await inspectRelease(url,sha,mock([pr,checks,[]]))).deployment,"");
+ const result=await inspectRelease(url,sha,mock([pr,checks,[{id:9,sha:merge,environment:"test"}],[{state:"success"}]]));
+ assert.equal(result.environment,"test");
+});
