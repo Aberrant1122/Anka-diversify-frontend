@@ -47,7 +47,7 @@ interface ProjectsHeaderProps {
     githubToken: string;
     priority: string;
     teamLead?: string;
-  }) => void;
+  }) => Promise<void>;
 }
 
 export function ProjectsHeader({
@@ -75,6 +75,7 @@ export function ProjectsHeader({
   }>({ status: 'idle' });
   const [priority, setPriority] = useState("medium");
   const [teamLead, setTeamLead] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const validateToken = async (token: string) => {
@@ -123,7 +124,8 @@ export function ProjectsHeader({
   };
 
   const handleAddProject = async () => {
-    if (!projectName || (githubUrl && !githubToken)) {
+    if (isSubmitting) return;
+    if (!projectName.trim() || (githubUrl && !githubToken)) {
       console.error("Project name, GitHub URL, and GitHub token are required");
       return;
     }
@@ -133,6 +135,7 @@ export function ProjectsHeader({
       return;
     }
 
+    setSaveError("");
     setIsSubmitting(true);
     try {
       await onAddProject({
@@ -156,8 +159,8 @@ export function ProjectsHeader({
       setPriority("medium");
       setTeamLead("");
       setIsNewProjectOpen(false);
-    } catch (err) {
-      console.error("Error creating project:", err);
+    } catch {
+      setSaveError("Project creation was not confirmed. Your draft is here. Check the project list before retrying.");
     } finally {
       setIsSubmitting(false);
     }
@@ -175,7 +178,7 @@ export function ProjectsHeader({
 
       <div className="flex items-center gap-2 sm:gap-4 flex-wrap">
         {/* Add Project Button */}
-        <Dialog open={isNewProjectOpen} onOpenChange={setIsNewProjectOpen}>
+        <Dialog open={isNewProjectOpen} onOpenChange={(open) => { if (!isSubmitting) setIsNewProjectOpen(open); }}>
           <DialogTrigger asChild>
             <Button className="gap-2">
               <Plus className="h-4 w-4" />
@@ -190,7 +193,7 @@ export function ProjectsHeader({
               </DialogDescription>
             </DialogHeader>
 
-            <div className="space-y-4 py-4 overflow-y-auto max-h-[calc(90vh-200px)]">
+            <div inert={isSubmitting} className="space-y-4 py-4 overflow-y-auto max-h-[calc(90vh-200px)]">
               <div className="flex flex-col gap-2">
                 <label htmlFor="projectName" className="text-sm font-medium">
                   Project Name
@@ -327,11 +330,12 @@ export function ProjectsHeader({
                 </p>
               </div>
 
+              {saveError && <p role="alert" className="text-sm text-destructive">{saveError}</p>}
               <div className="flex gap-2 pt-4">
                 <Button
                   onClick={handleAddProject}
                   className="flex-1 gap-2"
-                  disabled={isSubmitting || !projectName || (!!githubUrl && (!githubToken || tokenValidation.status !== 'valid'))}
+                  disabled={isSubmitting || !projectName.trim() || (!!githubUrl && !githubToken) || (!!githubToken && tokenValidation.status !== 'valid')}
                 >
                   {isSubmitting ? (
                     <>
@@ -345,6 +349,7 @@ export function ProjectsHeader({
                 <Button
                   variant="outline"
                   onClick={() => {
+                    setSaveError("");
                     setIsNewProjectOpen(false);
                     setProjectName("");
                     setProjectDescription("");

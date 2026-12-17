@@ -7,7 +7,7 @@ interface User {
   name: string;
   email: string;
   role: string;
-  createdAt: string;
+  createdAt?: string;
 }
 
 interface AuthContextType {

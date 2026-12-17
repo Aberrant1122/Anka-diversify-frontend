@@ -150,7 +150,14 @@ export default function ProjectDetailPage({
   const [project, setProject] = useState<Project>(emptyProject);
   const [projectLoading, setProjectLoading] = useState(true);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [, setTasksLoading] = useState(true);
+  const [createError, setCreateError] = useState("");
+  const [editError, setEditError] = useState("");
+  const [deleteError, setDeleteError] = useState("");
+  const [taskError, setTaskError] = useState("");
+  const [taskSaving, setTaskSaving] = useState(false);
+  const [taskDeleting, setTaskDeleting] = useState(false);
+  const [taskDeleteError, setTaskDeleteError] = useState("");
+  const [tasksLoading, setTasksLoading] = useState(true);
 
   // Fetch project metadata from backend
   useEffect(() => {
@@ -166,7 +173,7 @@ export default function ProjectDetailPage({
     setTasksLoading(true);
     projectApi.getTasks(id)
       .then((t) => setTasks(t))
-      .catch(() => setTasks([]))
+      .catch(() => setTaskError("Tasks could not be loaded. Reload before making changes."))
       .finally(() => setTasksLoading(false));
   }, [id]);
 
@@ -266,8 +273,7 @@ export default function ProjectDetailPage({
   // Marks a task done after the agent's batch run for it has been pushed —
   // unblocks any tasks that were waiting on it.
   const handleTaskCompletedByAgent = (taskId: string) => {
-    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: "done" } : t)));
-    projectApi.updateTask(id, taskId, { status: "done" }).catch(() => { });
+    void saveTaskStatus(taskId, "done");
   };
 
   const refreshActivities = useCallback(() => {
@@ -459,36 +465,45 @@ export default function ProjectDetailPage({
   // ── handlers ──
   const handleDragStart = (task: Task) => setDraggedTask(task);
   const handleDragOver = (e: React.DragEvent) => e.preventDefault();
+  const pendingTasks = useRef(new Set<string>());
+  const saveTaskStatus = async (taskId: string, status: string) => {
+    if (pendingTasks.current.has(taskId) || bulkLoading) {
+      setTaskError("This task is being saved. Check its status before trying again.");
+      return;
+    }
+    pendingTasks.current.add(taskId);
+    setTaskError("");
+    try {
+      const saved = await projectApi.updateTask(id, taskId, { status });
+      setTasks((all) => all.map((t) => t.id === taskId ? { ...t, status: saved.status } : t));
+      setSelectedTask((t) => t?.id === taskId ? { ...t, status: saved.status } : t);
+      refreshActivities();
+    } catch {
+      setTaskError("Task status was not confirmed. Check the task and try again.");
+    } finally {
+      pendingTasks.current.delete(taskId);
+    }
+  };
   const handleDrop = (status: string) => {
-    if (!draggedTask) return;
-    const newStatus = status as Task["status"];
-    // Optimistic update
-    setTasks((prev) =>
-      prev.map((t) => t.id === draggedTask.id ? { ...t, status: newStatus } : t),
-    );
-    // Persist to backend
-    projectApi.updateTask(id, draggedTask.id, { status })
-      .then(() => refreshActivities())
-      .catch(() => {
-        setTasks((prev) =>
-          prev.map((t) => t.id === draggedTask.id ? { ...t, status: draggedTask.status } : t),
-        );
-      });
+    if (draggedTask && draggedTask.status !== status) void saveTaskStatus(draggedTask.id, status);
     setDraggedTask(null);
   };
 
   const handleDeleteTask = async () => {
-    if (!taskToDelete) return;
-    const task = taskToDelete;
-    setTaskToDelete(null);
-    if (selectedTask?.id === task.id) setSelectedTask(null);
-    // Optimistic remove
-    setTasks((prev) => prev.filter((t) => t.id !== task.id));
+    if (!taskToDelete || taskDeleting) return;
+    const taskId = taskToDelete.id;
+    setTaskDeleting(true);
+    setTaskDeleteError("");
     try {
-      await projectApi.deleteTask(id, task.id);
+      await projectApi.deleteTask(id, taskId);
+      setTasks((prev) => prev.filter((t) => t.id !== taskId));
+      setSelectedTask((t) => t?.id === taskId ? null : t);
+      setTaskToDelete(null);
       refreshActivities();
     } catch {
-      setTasks((prev) => [...prev, task]);
+      setTaskDeleteError("Task deletion was not confirmed. Check the task and try again.");
+    } finally {
+      setTaskDeleting(false);
     }
   };
 
@@ -500,75 +515,71 @@ export default function ProjectDetailPage({
     });
   };
 
-  const handleBulkUpdate = async (update: Partial<Pick<Task, "status" | "priority">>) => {
-    if (selectedTaskIds.size === 0) return;
-    setBulkLoading(true);
+  const applyBulk = async (update: Partial<Pick<Task, "status" | "priority">> | null) => {
+    if (!selectedTaskIds.size || bulkLoading) return;
     const ids = Array.from(selectedTaskIds);
-    const prev = tasks.map((t) => ({ ...t }));
-    setTasks((all) => all.map((t) => ids.includes(t.id) ? { ...t, ...update } : t));
+    if (ids.some((taskId) => pendingTasks.current.has(taskId))) {
+      setTaskError("A selected task is being saved. Try again when it finishes.");
+      return;
+    }
+    setTaskError("");
+    setBulkLoading(true);
     try {
-      await Promise.all(ids.map((taskId) => projectApi.updateTask(id, taskId, update)));
-      refreshActivities();
-    } catch {
-      setTasks(prev);
+      const results = await Promise.allSettled(ids.map(async (taskId) => {
+        if (update) return projectApi.updateTask(id, taskId, update);
+        await projectApi.deleteTask(id, taskId);
+        return null;
+      }));
+      const saved = new Map<string, Task | null>();
+      const failed = new Set<string>();
+      results.forEach((result, index) => {
+        if (result.status === "fulfilled") saved.set(ids[index], result.value);
+        else failed.add(ids[index]);
+      });
+      const reconcile = (task: Task) => {
+        const row = saved.get(task.id);
+        if (row === undefined) return task;
+        if (!row) return null;
+        return { ...task, status: row.status, priority: row.priority };
+      };
+      setTasks((all) => all.map(reconcile).filter((t): t is Task => t !== null));
+      setSelectedTask((task) => task && reconcile(task));
+      setSelectedTaskIds(failed);
+      setBulkMode(failed.size > 0);
+      if (failed.size) setTaskError(`${failed.size} of ${ids.length} changes were not confirmed. Those tasks remain selected for retry.`);
+      if (saved.size) refreshActivities();
     } finally {
       setBulkLoading(false);
-      setSelectedTaskIds(new Set());
-      setBulkMode(false);
     }
   };
-
-  const handleBulkDelete = async () => {
-    if (selectedTaskIds.size === 0) return;
-    setBulkLoading(true);
-    const ids = Array.from(selectedTaskIds);
-    const prev = tasks.map((t) => ({ ...t }));
-    setTasks((all) => all.filter((t) => !ids.includes(t.id)));
-    try {
-      await Promise.all(ids.map((taskId) => projectApi.deleteTask(id, taskId)));
-      refreshActivities();
-    } catch {
-      setTasks(prev);
-    } finally {
-      setBulkLoading(false);
-      setSelectedTaskIds(new Set());
-      setBulkMode(false);
-    }
-  };
+  const handleBulkUpdate = (update: Partial<Pick<Task, "status" | "priority">>) => applyBulk(update);
+  const handleBulkDelete = () => applyBulk(null);
 
   const handleAddTask = async () => {
-    if (!newTask.title.trim()) return;
-    // Optimistic local task
-    const optimistic: Task = {
-      id: `tmp-${Date.now()}`,
-      title: newTask.title,
-      description: newTask.description,
-      status: "todo",
-      priority: newTask.priority as Task["priority"],
-      projectId: id,
-      phase: newTask.phase as Task["phase"],
-      dueDate: newTask.dueDate,
-      createdAt: new Date().toISOString(),
-      tags: [],
-    };
-    setTasks((prev) => [optimistic, ...prev]);
-    setNewTask({ title: "", description: "", phase: "development", priority: "medium", dueDate: "" });
-    setIsNewTaskOpen(false);
+    if (!newTask.title.trim() || taskSaving || tasksLoading) return;
+    setTaskSaving(true);
+    setCreateError("");
     try {
       const saved = await projectApi.createTask(id, {
-        title: optimistic.title,
-        description: optimistic.description,
-        status: optimistic.status,
-        priority: optimistic.priority,
-        phase: optimistic.phase,
-        dueDate: optimistic.dueDate || undefined,
+        ...newTask,
+        title: newTask.title.trim(),
+        status: "todo",
+        dueDate: newTask.dueDate || undefined,
       });
-      setTasks((prev) => prev.map((t) => t.id === optimistic.id ? saved : t));
+      setTasks((prev) => [saved, ...prev.filter((t) => t.id !== saved.id)]);
+      setNewTask({ title: "", description: "", phase: "development", priority: "medium", dueDate: "" });
+      setIsNewTaskOpen(false);
       refreshActivities();
-    } catch { /* keep optimistic */ }
+    } catch {
+      setCreateError("Task creation was not confirmed. Your draft is here. Check the board before retrying.");
+    } finally {
+      setTaskSaving(false);
+    }
   };
 
   const handleSaveEdit = async () => {
+    if (editSaving || !editForm.name.trim()) return;
+    setEditError("");
     setEditSaving(true);
     try {
       const updated = await projectApi.update(id, {
@@ -581,29 +592,24 @@ export default function ProjectDetailPage({
         localPath: editForm.localPath || undefined,
       });
       setProject(updated);
+      setIsEditOpen(false);
     } catch {
-      setProject((p) => ({
-        ...p,
-        name: editForm.name,
-        description: editForm.description,
-        phase: editForm.phase as Project["phase"],
-        priority: editForm.priority as Project["priority"],
-        dueDate: editForm.dueDate || p.dueDate,
-        githubUrl: editForm.githubUrl || undefined,
-        localPath: editForm.localPath || undefined,
-      }));
+      setEditError("Project changes were not confirmed. Your edits are still here. Try saving again.");
     } finally {
       setEditSaving(false);
-      setIsEditOpen(false);
     }
   };
 
   const handleDeleteProject = async () => {
+    setDeleteError("");
     setDeleting(true);
     try {
       await projectApi.remove(id);
-    } catch { /* best-effort */ }
-    router.push("/development/projects");
+      router.push("/development/projects");
+    } catch {
+      setDeleteError("Project deletion was not confirmed. Check the project and try again.");
+      setDeleting(false);
+    }
   };
 
   const handleCopyLink = () => {
@@ -614,6 +620,7 @@ export default function ProjectDetailPage({
     <MainLayout>
       <div className="flex flex-col h-full">
 
+        {taskError && <p role="alert" className="p-3 text-sm text-destructive">{taskError}</p>}
         {/* ── Header ── */}
         <div className="border-b bg-card/50 backdrop-blur-sm sticky top-0 z-10">
             <div className="p-3 sm:p-4">
@@ -725,7 +732,7 @@ export default function ProjectDetailPage({
               forceMount
               style={activeTab !== "workflow" ? { display: "none" } : undefined}
             >
-              <WorkspaceWorkflow projectId={id} />
+              <WorkspaceWorkflow key={id} projectId={id} />
             </TabsContent>
 
             {/* ── Kanban ── */}
@@ -1171,13 +1178,13 @@ export default function ProjectDetailPage({
         </div>
 
         {/* ── Edit Project Dialog ── */}
-        <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
+        <Dialog open={isEditOpen} onOpenChange={(open) => { if (!editSaving) setIsEditOpen(open); }}>
           <DialogContent className="sm:max-w-125 max-h-[90vh] flex flex-col overflow-hidden">
             <DialogHeader>
               <DialogTitle>Edit Project</DialogTitle>
               <DialogDescription>Update project details and settings</DialogDescription>
             </DialogHeader>
-            <div className="overflow-y-auto pr-1 flex-1 space-y-4 py-2">
+            <div inert={editSaving} className="overflow-y-auto pr-1 flex-1 space-y-4 py-2">
               <div className="flex flex-col gap-1.5">
                 <label className="text-sm font-medium">Project Name</label>
                 <Input
@@ -1248,9 +1255,10 @@ export default function ProjectDetailPage({
 
 
             </div>
+            {editError && <p role="alert" className="text-sm text-destructive">{editError}</p>}
             <DialogFooter>
-              <Button variant="outline" onClick={() => setIsEditOpen(false)}>Cancel</Button>
-              <Button onClick={handleSaveEdit} disabled={editSaving} className="gap-2">
+              <Button variant="outline" disabled={editSaving} onClick={() => setIsEditOpen(false)}>Cancel</Button>
+              <Button onClick={handleSaveEdit} disabled={editSaving || !editForm.name.trim()} className="gap-2">
                 {editSaving ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1265,7 +1273,7 @@ export default function ProjectDetailPage({
         </Dialog>
 
         {/* ── Delete Project Confirm ── */}
-        <Dialog open={isDeleteOpen} onOpenChange={setIsDeleteOpen}>
+        <Dialog open={isDeleteOpen} onOpenChange={(open) => { if (!deleting) setIsDeleteOpen(open); }}>
           <DialogContent className="sm:max-w-100">
             <DialogHeader>
               <DialogTitle>Delete Project</DialogTitle>
@@ -1273,8 +1281,9 @@ export default function ProjectDetailPage({
                 This will permanently delete <strong>{project.name}</strong> and all its data. This action cannot be undone.
               </DialogDescription>
             </DialogHeader>
+            {deleteError && <p role="alert" className="text-sm text-destructive">{deleteError}</p>}
             <DialogFooter>
-              <Button variant="outline" onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
+              <Button variant="outline" disabled={deleting} onClick={() => setIsDeleteOpen(false)}>Cancel</Button>
               <Button variant="destructive" onClick={handleDeleteProject} disabled={deleting} className="gap-2">
                 {deleting ? (
                   <>
@@ -1290,13 +1299,13 @@ export default function ProjectDetailPage({
         </Dialog>
 
         {/* ── Add Task Dialog ── */}
-        <Dialog open={isNewTaskOpen} onOpenChange={setIsNewTaskOpen}>
+        <Dialog open={isNewTaskOpen} onOpenChange={(open) => { if (!taskSaving) setIsNewTaskOpen(open); }}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>Create New Task</DialogTitle>
               <DialogDescription>Add a new task to the project</DialogDescription>
             </DialogHeader>
-            <div className="flex flex-col gap-4 py-4">
+            <div inert={taskSaving} className="flex flex-col gap-4 py-4">
               {/* Templates */}
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Templates</label>
@@ -1371,15 +1380,16 @@ export default function ProjectDetailPage({
                 />
               </div>
             </div>
+            {createError && <p role="alert" className="text-sm text-destructive">{createError}</p>}
             <DialogFooter>
-              <Button variant="outline" onClick={() => setIsNewTaskOpen(false)}>Cancel</Button>
-              <Button onClick={handleAddTask} disabled={!newTask.title.trim()}>Create Task</Button>
+              <Button variant="outline" disabled={taskSaving} onClick={() => setIsNewTaskOpen(false)}>Cancel</Button>
+              <Button onClick={handleAddTask} disabled={tasksLoading || taskSaving || !newTask.title.trim()}>{taskSaving ? "Saving…" : "Create Task"}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>
 
         {/* ── Delete Task Confirm ── */}
-        <Dialog open={!!taskToDelete} onOpenChange={(open) => { if (!open) setTaskToDelete(null); }}>
+        <Dialog open={!!taskToDelete} onOpenChange={(open) => { if (!open && !taskDeleting) setTaskToDelete(null); }}>
           <DialogContent className="sm:max-w-100">
             <DialogHeader>
               <DialogTitle>Delete Task</DialogTitle>
@@ -1387,9 +1397,10 @@ export default function ProjectDetailPage({
                 Delete <strong>{taskToDelete?.title}</strong>? This cannot be undone.
               </DialogDescription>
             </DialogHeader>
+            {taskDeleteError && <p role="alert" className="text-sm text-destructive">{taskDeleteError}</p>}
             <DialogFooter>
-              <Button variant="outline" onClick={() => setTaskToDelete(null)}>Cancel</Button>
-              <Button variant="destructive" onClick={handleDeleteTask}>Delete Task</Button>
+              <Button variant="outline" disabled={taskDeleting} onClick={() => setTaskToDelete(null)}>Cancel</Button>
+              <Button variant="destructive" onClick={handleDeleteTask} disabled={taskDeleting}>Delete Task</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

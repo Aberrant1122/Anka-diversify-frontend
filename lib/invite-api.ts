@@ -76,7 +76,7 @@ export const inviteApi = {
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json.error);
-    return json.data as { token: string; user: TeamUser };
+    return json.data as { token: string; user: Pick<TeamUser, "id" | "name" | "email" | "role"> };
   },
 
   async listUsers(): Promise<TeamUser[]> {

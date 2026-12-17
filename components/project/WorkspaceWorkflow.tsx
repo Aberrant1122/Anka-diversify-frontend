@@ -1,4 +1,5 @@
 "use client";
+import { collectDrafts, readDrafts, restoreDrafts, storageKey, type Drafts } from "@/lib/workspace-drafts";
 import { BaselineValidationPanel } from "./BaselineValidationPanel";
 import { NativeAssignmentPanel } from "./NativeAssignmentPanel";
 import { ExecutionActions } from "./WorkspaceExecutionActions";
@@ -223,6 +224,7 @@ function Sections<T extends MainDocument | ArchitectureDocument>({
   );
 }
 export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
+  const nativeProject = useRef(projectId);
   const [observed, setObserved] = useState<
     {
       repositoryId: string;
@@ -246,6 +248,24 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
     [selected, setSelected] = useState<string[]>([]),
     [activeRun, setActiveRun] = useState<string | null>(null),
     [changes, setChanges] = useState("");
+  const [architectureReason, setArchitectureReason] = useState("");
+  const [conflicts, setConflicts] = useState<Drafts>({});
+  const [recoveryWarning, setRecoveryWarning] = useState("");
+  const cache = useRef<{ key: string | null; drafts: Drafts } | null>(null);
+  useLayoutEffect(() => {
+    if (!view || !cache.current) return;
+    const drafts = { ...collectDrafts(view, { main, architecture, brief }), ...conflicts };
+    cache.current.drafts = drafts;
+    if (!cache.current.key) return;
+    try {
+      const json = JSON.stringify(drafts);
+      if (json === "{}") sessionStorage.removeItem(cache.current.key);
+      else sessionStorage.setItem(cache.current.key, json);
+    } catch {
+      cache.current.key = null;
+      queueMicrotask(() => setRecoveryWarning("Draft recovery is unavailable. Copy unsaved changes before leaving."));
+    }
+  }, [view, main, architecture, brief, conflicts]);
   const fetchSnapshot = useCallback(
     () =>
       Promise.all([
@@ -255,7 +275,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
     [projectId],
   );
   const applySnapshot = useCallback(
-    (next: WorkspaceView, capabilities: WorkspaceCapabilities) => {
+    (next: WorkspaceView, capabilities: WorkspaceCapabilities, discard = false) => {
       setCapabilities(capabilities);
       setView(next);
       const approved = next.approvals.find(
@@ -268,20 +288,29 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
             !next.readiness.invalidatedUnitIds.includes(id),
         ),
       );
-      const m = next.documents.find((d) => d.id === next.head.mainId),
-        a = next.documents.find((d) => d.id === next.head.architectureId);
-      setMain(m?.kind === "MAIN" ? (m.content as MainDocument) : null);
-      setArchitecture(
-        a?.kind === "ARCHITECTURE" ? (a.content as ArchitectureDocument) : null,
-      );
-      setBrief(m?.kind === "MAIN" ? (m.content as MainDocument).brief : "");
+      if (!cache.current) {
+        try {
+          const owner = JSON.parse(localStorage.getItem("user") || "null")?.id;
+          if (typeof owner !== "string" || !owner) throw Error("Missing account");
+          const key = storageKey(projectId, owner);
+          cache.current = { key, drafts: readDrafts(sessionStorage.getItem(key)) };
+        } catch {
+          cache.current = { key: null, drafts: {} };
+          setRecoveryWarning("Draft recovery is unavailable. Copy unsaved changes before leaving.");
+        }
+      }
+      const { editor, conflicts } = restoreDrafts(next, discard ? {} : cache.current.drafts);
+      setConflicts(conflicts);
+      setMain(editor.main);
+      setArchitecture(editor.architecture);
+      setBrief(editor.brief);
     },
-    [],
+    [projectId],
   );
   const load = useCallback(async () => {
     const [next, capabilities] = await fetchSnapshot();
-    applySnapshot(next, capabilities);
-  }, [fetchSnapshot, applySnapshot]);
+    if (nativeProject.current === projectId) applySnapshot(next, capabilities);
+  }, [fetchSnapshot, applySnapshot, projectId]);
   useEffect(() => {
     let cancelled = false;
     fetchSnapshot()
@@ -326,7 +355,6 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
     currentDraftKey.current = draftKey;
     return () => { currentDraftKey.current = ""; };
   }, [draftKey]);
-  const nativeProject = useRef(projectId);
   useLayoutEffect(() => {
     nativeProject.current = projectId;
     return () => { nativeProject.current = ""; };
@@ -334,9 +362,8 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
   const refreshNativeAuthority = useCallback(async () => {
     const [next, capabilities] = await fetchSnapshot();
     if (nativeProject.current !== projectId) return;
-    // Ledger writes do not edit documents. Preserve any draft typed in flight.
-    setView(next); setCapabilities(capabilities);
-  }, [fetchSnapshot, projectId]);
+    applySnapshot(next, capabilities);
+  }, [applySnapshot, fetchSnapshot, projectId]);
   const requestDraft = async (copy = false) => {
     if (!view || !main || !architecture) return;
     const m=view.documents.find(d=>d.id===view.head.mainId), a=view.documents.find(d=>d.id===view.head.architectureId);
@@ -384,10 +411,11 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
       await workspaceRequest(projectId, "/documents", {
         kind,
         content,
-        reason,
+        reason: kind === "MAIN" ? reason : architectureReason,
         expectedVersion: view.head.stateVersion,
       });
-      setReason("");
+      if (kind === "MAIN") setReason("");
+      else setArchitectureReason("");
     });
   const inspectRepositories = async () => {
     setBusy(true);
@@ -447,7 +475,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         expectedVersion: view.head.stateVersion,
         idempotencyKey: crypto.randomUUID(),
         instruction:
-          reason.trim() ||
+          (kind === "ARCHITECTURE" ? architectureReason : reason).trim() ||
           (kind === "MAIN"
             ? "Generate the Main Document from the brief"
             : kind === "ARCHITECTURE"
@@ -474,13 +502,18 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
           );
         setChanges(JSON.stringify(operation.result.output.changes, null, 2));
       }
-      setReason("");
+      if (kind === "ARCHITECTURE") setArchitectureReason("");
+      else setReason("");
     });
   const draftArchitecture = () => {
     if (!mainRevision || !main) return;
     if (architecture?.schemaVersion === 2) {
       // Reconcile the immutable Main link without changing purpose, profiles or units.
       setArchitecture({...architecture,sourceMain:{id:mainRevision.id,hash:mainRevision.contentHash}});
+      return;
+    }
+    if (architecture) {
+      setArchitecture({ ...architecture, sourceMain: { id: mainRevision.id, hash: mainRevision.contentHash } });
       return;
     }
     const repo = view.repositories[0];
@@ -566,12 +599,10 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         "SCOPE_CHANGE_REQUIRED",
       ].includes(e.kind),
     );
-  const dirtyMain =
-      mainRevision &&
-      JSON.stringify(main) !== JSON.stringify(mainRevision.content),
-    dirtyArch =
-      archRevision &&
-      JSON.stringify(architecture) !== JSON.stringify(archRevision.content);
+  const dirtyMain = JSON.stringify(main) !== JSON.stringify(mainRevision?.content ?? null);
+  const dirtyArch = JSON.stringify(architecture) !== JSON.stringify(archRevision?.content ?? null);
+  const dirtyBrief = brief !== ((mainRevision?.content as MainDocument | undefined)?.brief ?? "");
+  const conflicted = Object.keys(conflicts).length > 0;
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-6xl">
       <div>
@@ -582,6 +613,17 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
           {baselineMode ? "Edit and save Main and Architecture revisions, then preview the exact baseline validation scope." : "Brief → Main Document → Architecture → implementation → review. Approve the exact Architecture version to authorize work."}
         </p>
       </div>
+      {recoveryWarning && <p role="alert">{recoveryWarning}</p>}
+      {(dirtyMain || dirtyArch || dirtyBrief) && (
+        <p role="status" className="text-sm">
+          Unsaved in this tab — {[dirtyMain && "Main", dirtyArch && "Architecture", dirtyBrief && "Brief"].filter(Boolean).join(", ")}
+        </p>
+      )}
+      {conflicted && <section role="alert" className="space-y-2 rounded border p-4">
+        <p>Saved versions changed. Copy the older drafts below before dismissing them. The editors show current versions for these fields.</p>
+        <textarea aria-label="Older unsaved drafts" readOnly className="w-full" value={JSON.stringify(conflicts, null, 2)} />
+        <Button variant="outline" onClick={() => setConflicts({})}>Discard older drafts</Button>
+      </section>}
       {error && (
         <p
           role="alert"
@@ -590,6 +632,21 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
           {error}
         </p>
       )}
+      <div className="contents" inert={conflicted}>
+      <section aria-label="Engineering Workshop" className="rounded-xl border p-5 space-y-3">
+        <h3 className="text-lg font-semibold">Engineering Workshop</h3>
+        <p className="text-sm">Discovery · Requirements · Implementation · Review · Release</p>
+        <div className="grid gap-3 sm:grid-cols-3">{["Feature","Bug fix","Integration","Migration","Incident","Maintenance"].map(kind=>
+          <Button key={kind} variant="outline" type="button" disabled={busy||!!brief.trim()} onClick={()=>setBrief([kind,"Affected users and problem","Current behavior","Expected outcome","Scope and exclusions","Systems and dependencies","Acceptance tests","Release and rollback",...kind==="Migration"?["Backup and restore test","Data reconciliation"]:kind==="Bug fix"?["Reproduction steps","Regression test"]:kind==="Integration"?["Access and failure handling"]:kind==="Incident"?["Impact and containment"]:["User journey"]].join("\n\n"))}>{kind}</Button>)}</div>
+        <p className="text-sm">Templates start an empty brief. Continue your existing brief below.</p>
+        {main&&<p>{main.requirements.length} requirements · {main.questions.filter(q=>q.blocking).length} blocking questions · {main.decisions.length} decisions</p>}
+        {architecture?.schemaVersion===1&&architecture.units.map(unit=><details key={unit.id}>
+          <summary>{unit.title} · {unit.dependsOn.length?"Depends on "+unit.dependsOn.join(", "):"No dependencies"}</summary>
+          <p>{unit.repositoryId} · {unit.requirementIds.join(", ")}</p>
+          <p>{unit.files.map(f=>f.action+" "+f.path).join(", ")}</p>
+          <p>Checks · {unit.checks.map(c=>c.criterionId).join(", ")}</p>
+        </details>)}
+      </section>
       <section aria-label="Draft handoff preview" className="space-y-3 rounded-lg border p-4">
         <h3 className="font-semibold">Draft handoff preview</h3>
         <p>Select saved criteria to review a version-bound draft. This does not authorize execution or create a run.</p>
@@ -618,7 +675,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         />
         <div className="flex flex-wrap gap-2">
           <Button
-            disabled={busy || !brief.trim()}
+            disabled={busy || dirtyMain || !brief.trim()}
             onClick={() =>
               act(async () => {
                 await workspaceRequest(projectId, "/documents", {
@@ -643,7 +700,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
           )}
           <Button
             variant="outline"
-            disabled={busy}
+            disabled={busy || dirtyMain || dirtyArch || dirtyBrief}
             onClick={() =>
               act(async () => {
                 await workspaceRequest(projectId, "/import-legacy", {
@@ -1123,12 +1180,12 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
               />
               <Input
                 aria-label="Architecture change reason"
-                value={reason}
+                value={architectureReason}
                 placeholder="Reason for this Architecture version"
-                onChange={(e) => setReason(e.target.value)}
+                onChange={(e) => setArchitectureReason(e.target.value)}
               />
               <Button
-                disabled={busy || !reason.trim()}
+                disabled={busy || !architectureReason.trim()}
                 onClick={() => save("ARCHITECTURE", architecture)}
               >
                 Save Architecture version
@@ -1207,7 +1264,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
       {baselineMode && mainRevision && mainRevision.kind === 'MAIN' && archRevision && (archRevision.content as {schemaVersion?:number}).schemaVersion === 2 && (
         <BaselineValidationPanel key={projectId+':'+mainRevision.contentHash+':'+archRevision.contentHash+':'+(dirtyMain||dirtyArch?'dirty':'saved')} projectId={projectId} mainRevision={mainRevision} architectureRevision={archRevision as WorkspaceRevision<ValidationArchitectureDocument>} documentsDirty={!!dirtyMain||!!dirtyArch} externalBusy={busy} onRefresh={load}/>
       )}
-      {(dirtyMain || dirtyArch) && <Button variant="outline" disabled={busy} onClick={()=>{applySnapshot(view,capabilities);setReason('');}}>Discard unsaved document edits</Button>}
+      {(dirtyMain || dirtyArch || dirtyBrief) && <Button variant="outline" disabled={busy} onClick={()=>{applySnapshot(view,capabilities,true);setReason('');setArchitectureReason('');}}>Discard unsaved document edits</Button>}
       {!baselineMode && <>
       {approval && (
         <section className="space-y-3 border rounded-lg p-4">
@@ -1422,6 +1479,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         </p>
       </section>
       </>}
+      </div>
     </div>
   );
 }
