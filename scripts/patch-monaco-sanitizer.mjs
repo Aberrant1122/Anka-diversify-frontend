@@ -11,7 +11,7 @@ const monaco = JSON.parse(
 const sanitizer = JSON.parse(
   fs.readFileSync(path.join(sanitizerRoot, "package.json"), "utf8"),
 );
-if (monaco.version !== "0.57.0" || sanitizer.version !== "3.4.17")
+if (monaco.version !== "0.57.0" || sanitizer.version !== "3.5.1")
   throw new Error(
     "Review pinned Monaco/sanitizer versions before changing the patch contract",
   );
@@ -20,7 +20,7 @@ const target = path.join(
   "esm/vs/base/browser/dompurify/dompurify.js",
 );
 const original = fs.readFileSync(target, "utf8");
-if (!/DOMPurify 3\.4\.(?:15|17)\b/.test(original))
+if (!/DOMPurify 3\.(?:4\.(?:15|17)|5\.1)\b/.test(original))
   throw new Error(
     "Unexpected vendored Monaco sanitizer; refusing a blind patch",
   );
@@ -28,7 +28,7 @@ const patched = fs.readFileSync(
   path.join(sanitizerRoot, "dist/purify.es.mjs"),
   "utf8",
 );
-if (!patched.includes("DOMPurify 3.4.17"))
+if (!patched.includes("DOMPurify 3.5.1"))
   throw new Error("Patched sanitizer identity mismatch");
 if (original !== patched) fs.writeFileSync(target, patched);
-console.log("Verified local Monaco 0.57.0 ESM sanitizer: DOMPurify 3.4.17");
+console.log("Verified local Monaco 0.57.0 ESM sanitizer: DOMPurify 3.5.1");

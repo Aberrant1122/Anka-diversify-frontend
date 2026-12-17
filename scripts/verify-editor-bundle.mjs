@@ -11,10 +11,10 @@ function visit(dir) {
       const content = fs.readFileSync(file, "utf8");
       if (content.includes("DOMPurify")) {
         const versions = [
-          ...content.matchAll(/\.version\s*=\s*["'](3\.4\.\d+)["']/g),
+          ...content.matchAll(/\.version\s*=\s*["'](3\.(?:4|5)\.\d+)["']/g),
         ].map((m) => m[1]);
         for (const version of versions) {
-          if (version !== "3.4.17")
+          if (version !== "3.5.1")
             throw new Error("Unpatched sanitizer in compiled asset " + file);
           matches.push({
             file: path.relative(process.cwd(), file),
@@ -39,5 +39,5 @@ fs.writeFileSync(
 console.log(
   "Verified " +
     matches.length +
-    " compiled local sanitizer instance(s): 3.4.17",
+    " compiled local sanitizer instance(s): 3.5.1",
 );

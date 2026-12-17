@@ -13,7 +13,7 @@ findings; this is a registry result, not proof that every application path is sa
 | Package/family | Source path / condition | Disposition |
 | --- | --- | --- |
 | Next | App Router runs on this Windows host. The Windows-filesystem RCE advisory explicitly affects 16.2.0; authentication alone is not a workaround. Other Next findings vary by deployment/features. | Upgrade to 16.4.3, beyond the audit's affected ranges. |
-| DOMPurify / Monaco | ProjectIDE renders repository content through the editor. The React loader defaults to CDN Monaco 0.55.1; Monaco also vendors sanitizer source, so changing the npm dependency alone does not fix all reachable code. No application setConfig/uponSanitizeAttribute hooks were found; individual hook-specific advisories are conditional, but untrusted hover/Markdown rendering remains a sanitizer boundary. | Use local Monaco 0.57.0 ESM, bypass CDN/AMD loading, pin DOMPurify 3.4.17, replace the exact vendored ESM entry before bundling, and verify the actual compiled sanitizer version. |
+| DOMPurify / Monaco | ProjectIDE renders repository content through the editor. The React loader defaults to CDN Monaco 0.55.1; Monaco also vendors sanitizer source, so changing the npm dependency alone does not fix all reachable code. No application setConfig/uponSanitizeAttribute hooks were found; individual hook-specific advisories are conditional, but untrusted hover/Markdown rendering remains a sanitizer boundary. | Use local Monaco 0.57.0 ESM, bypass CDN/AMD loading, pin DOMPurify 3.5.1, replace the exact vendored ESM entry before bundling, and verify the actual compiled sanitizer version. |
 | Zod | No application imports or resolver use in app/components/lib/hooks/tests. A remaining tooling peer declares compatibility with v3 or v4. Oversized collection validation is the advisory trigger. | Remove unused direct packages; resolve tooling peer to patched v4 within its declared range. |
 | PostCSS / source-map-js | CSS build-time inputs. Repository CSS is developer-controlled here; no public endpoint accepting arbitrary CSS/source maps was found. | Compatible patched updates, including Next's fixed PostCSS tree. |
 | lodash | Recharts dependency; no application template/imports code-generation use found. That narrows the observed path but does not establish universal non-reachability. | Compatible transitive patch. |
@@ -33,7 +33,7 @@ Monaco 0.57.0 pins and embeds DOMPurify 3.4.15. The scoped npm override alone
 is insufficient because that embedded file is separate. predev/prebuild/pretest
 run scripts/patch-monaco-sanitizer.mjs. The script checks exact reviewed Monaco
 and upstream sanitizer versions, refuses an unexpected vendored entry, and
-copies the published 3.4.17 ESM implementation with its license header intact.
+copies the published 3.5.1 ESM implementation with its license header intact.
 It does not patch the AMD distribution. lib/secure-monaco.ts provides the local
 ESM instance to the React loader, which bypasses the default CDN path. Editor
 workers are bundled locally. No repository-controlled scripts or remote editor
