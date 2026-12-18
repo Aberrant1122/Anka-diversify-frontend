@@ -60,3 +60,26 @@ test("GitHub evidence requires the tested head, current checks and a matching de
  const result=await inspectRelease(url,sha,mock([pr,checks,[{id:9,sha:merge,environment:"test"}],[{state:"success"}]]));
  assert.equal(result.environment,"test");
 });
+import {library,maintenance,draftChange} from "../lib/workflow-library";
+test("observations stay separate from approvals and repository drift is visible",()=>{
+ const v=hydratedWorkspaceFixture().workspace();
+ const a=maintenance(v);
+ assert.equal(a.linked,true);
+ assert.equal(a.approved,false);
+ assert.equal(a.blockers.length,2);
+ assert.equal(a.unmapped.length,1);
+ assert.equal(a.drift.length,0);
+ v.repositories[0].currentIndexedCommit="c".repeat(40);
+ assert.equal(maintenance(v).drift.length,1);
+ v.documents[0].contentHash="different";
+ assert.equal(maintenance(v).linked,false);
+});
+test("a material change needs prototype evidence and always enters as a proposal",()=>{
+ const d={user:"Manager",problem:"Three decisions",observed:"Three pages waiting",source:"Sample",proposal:"One review",reason:"Reuse the queue",test:"One decision",exception:"Keep the hold",material:true,prototype:""};
+ assert.throws(()=>draftChange(d),/preview/);
+ assert.match(draftChange({...d,prototype:"Mobile and desktop"}),/pending review/);
+ assert.match(draftChange({...d,material:false}),/Reuse existing/);
+ assert.throws(()=>draftChange({...d,test:""}),/Complete/);
+ assert.equal(new Set(library.map(p=>p.area)).size,5);
+ for(const p of library)assert.match(p.source,/\/blob\/[a-f0-9]{40}\//);
+});
