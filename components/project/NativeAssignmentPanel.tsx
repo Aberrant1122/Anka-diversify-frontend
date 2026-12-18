@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ArchitectureDocument, DraftHandoffPreview, WorkspaceView, workspaceRequest } from "@/lib/workspace-api";
 
+import {AssignmentReader} from "./AssignmentReader";
 import {Review} from "./EngineeringReview";
 type NativeFile = {repositoryId:string;path:string;action:string};
 export type NativeRecord = {
@@ -49,7 +50,8 @@ function NativeAssignmentCard({record,projectId,version,disabled,refresh}:{recor
     <ul>{record.criteria.map(c=><li key={c.criterionId}>{c.criterionId}: {c.status} — {c.description}</li>)}</ul>
     <p>{record.nextDecision}</p>
     {record.evidence.map(e=><p key={e.id}>{e.receipt.criterionId} · {e.evidenceClass} · commit {e.receipt.commit||"not supplied"} · tested {e.receipt.testedCommit||"not run"}</p>)}
-    <Button disabled={busy} onClick={copy}>Copy recovery packet</Button>
+    <AssignmentReader key={version} {...{projectId,record,disabled:busy||disabled}}/>
+    <details><summary>Full internal recovery record</summary><p>Includes private notes and logs. Use the scoped preview for external sessions.</p><Button disabled={busy} onClick={copy}>Copy recovery packet</Button></details>
     <details><summary>Return criterion evidence</summary>
       <p>Paste the receipt returned by the native session. A passed check must identify the same implementation and tested commit. Commands and output are recorded; nothing is executed here.</p>
       <fieldset disabled={record.editable===false||busy||disabled} className="space-y-2">

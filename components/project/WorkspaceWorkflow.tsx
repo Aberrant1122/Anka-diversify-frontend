@@ -1,6 +1,7 @@
 "use client";
 import { collectDrafts, readDrafts, restoreDrafts, storageKey, type Drafts } from "@/lib/workspace-drafts";
 import { BaselineValidationPanel } from "./BaselineValidationPanel";
+import { WorkflowLab } from "./WorkflowLab";
 import { NativeAssignmentPanel } from "./NativeAssignmentPanel";
 import { ExecutionActions } from "./WorkspaceExecutionActions";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -636,6 +637,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
       <section aria-label="Engineering Workshop" className="rounded-xl border p-5 space-y-3">
         <h3 className="text-lg font-semibold">Engineering Workshop</h3>
         <p className="text-sm">Discovery · Requirements · Implementation · Review · Release</p>
+        <WorkflowLab key={projectId} view={view} brief={brief} append={setBrief} disabled={busy||!!conflicted}/>
         <div className="grid gap-3 sm:grid-cols-3">{["Feature","Bug fix","Integration","Migration","Incident","Maintenance"].map(kind=>
           <Button key={kind} variant="outline" type="button" disabled={busy||!!brief.trim()} onClick={()=>setBrief([kind,"Affected users and problem","Current behavior","Expected outcome","Scope and exclusions","Systems and dependencies","Acceptance tests","Release and rollback",...kind==="Migration"?["Backup and restore test","Data reconciliation"]:kind==="Bug fix"?["Reproduction steps","Regression test"]:kind==="Integration"?["Access and failure handling"]:kind==="Incident"?["Impact and containment"]:["User journey"]].join("\n\n"))}>{kind}</Button>)}</div>
         <p className="text-sm">Templates start an empty brief. Continue your existing brief below.</p>

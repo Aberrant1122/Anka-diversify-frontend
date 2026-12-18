@@ -34,6 +34,10 @@ export function Review({record,projectId,version,disabled,refresh}:{record:Nativ
  const [choice,choose]=useState(""),[busy,setBusy]=useState(false),[msg,setMsg]=useState("");
  const attempt=useRef({key:"",body:""});
  const actions=record.actions||[];
+ const gaps=record.criteria.filter(c=>c.status!=="PASSED");
+ const deployment=record.history?.slice().reverse().find(h=>h.state==="deployed");
+ const rolledForward=record.repositoryCommits?.some(r=>r.commits.length!==1||!deployment?.release.some(x=>x.repositoryId===r.repositoryId&&x.commit===r.commits[0]));
+ const next=!record.authorityCurrent?"Scope changed. Refresh the approved documents.":record.accepted?"Owner acceptance recorded.":gaps.length?gaps.length+" criteria still need passing evidence.":!deployment?"Check review, host deployment and rollback evidence.":rolledForward||record.state!=="deployed"?"Recheck the release against the current implementation.":"Deployment recorded. Verify the journey with a user before closing.";
  const save=async(form:HTMLFormElement)=>{
   if(busy||disabled)return;
   setBusy(true);setMsg("");
@@ -49,6 +53,7 @@ export function Review({record,projectId,version,disabled,refresh}:{record:Nativ
  };
  return <section className="space-y-3 rounded-lg border bg-muted/20 p-4">
  <p className="text-sm font-semibold uppercase tracking-wide">{record.state||"Assignment"} · {record.session||record.context.sessionReference}</p>
+ <p role="note">{next}</p>
  {record.history?.map(h=><details key={h.version}><summary>{h.state} · {h.at}</summary><p className="break-words">{h.note} · {h.session}</p>
  {h.release.map(r=><dl key={r.repositoryId} className="break-all">{Object.entries(r).map(([k,v])=><div key={k}><dt className="font-medium">{k}</dt><dd>{v}</dd></div>)}</dl>)}</details>)}
  {actions.length>0&&<form onSubmit={e=>{e.preventDefault();void save(e.currentTarget);}}>
