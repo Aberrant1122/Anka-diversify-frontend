@@ -1,6 +1,7 @@
 "use client";
 import { collectDrafts, readDrafts, restoreDrafts, storageKey, type Drafts } from "@/lib/workspace-drafts";
 import { BaselineValidationPanel } from "./BaselineValidationPanel";
+import { ProductReview } from "./ProductReview";
 import { WorkflowLab } from "./WorkflowLab";
 import { NativeAssignmentPanel } from "./NativeAssignmentPanel";
 import { ExecutionActions } from "./WorkspaceExecutionActions";
@@ -637,6 +638,10 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
       <section aria-label="Engineering Workshop" className="rounded-xl border p-5 space-y-3">
         <h3 className="text-lg font-semibold">Engineering Workshop</h3>
         <p className="text-sm">Discovery · Requirements · Implementation · Review · Release</p>
+        <ProductReview key={"review-"+projectId} projectId={projectId} view={view} main={main} brief={brief}
+          disabled={busy||conflicted} dirty={dirtyMain||dirtyArch||dirtyBrief} native={!!capabilities.nativeAssignment}
+          onDraft={next=>{setMain(next);setBrief(next.brief);setDraftCriteria([]);}}
+          select={ids=>{setDraftCriteria(ids);document.getElementById("review-handoff")?.scrollIntoView?.({block:"start"});}}/>
         <WorkflowLab key={projectId} view={view} brief={brief} append={setBrief} disabled={busy||!!conflicted}/>
         <div className="grid gap-3 sm:grid-cols-3">{["Feature","Bug fix","Integration","Migration","Incident","Maintenance"].map(kind=>
           <Button key={kind} variant="outline" type="button" disabled={busy||!!brief.trim()} onClick={()=>setBrief([kind,"Affected users and problem","Current behavior","Expected outcome","Scope and exclusions","Systems and dependencies","Acceptance tests","Release and rollback",...kind==="Migration"?["Backup and restore test","Data reconciliation"]:kind==="Bug fix"?["Reproduction steps","Regression test"]:kind==="Integration"?["Access and failure handling"]:kind==="Incident"?["Impact and containment"]:["User journey"]].join("\n\n"))}>{kind}</Button>)}</div>
@@ -649,7 +654,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
           <p>Checks · {unit.checks.map(c=>c.criterionId).join(", ")}</p>
         </details>)}
       </section>
-      <section aria-label="Draft handoff preview" className="space-y-3 rounded-lg border p-4">
+      <section id="review-handoff" aria-label="Draft handoff preview" className="space-y-3 rounded-lg border p-4">
         <h3 className="font-semibold">Draft handoff preview</h3>
         <p>Select saved criteria to review a version-bound draft. This does not authorize execution or create a run.</p>
         {main?.requirements.map(r=> <fieldset key={r.id}><legend>{r.id}: {r.description}</legend>{r.acceptanceCriteria.map(c=><label key={c.id} className="block"><input type="checkbox" aria-label={"Draft criterion "+c.id} checked={draftCriteria.includes(c.id)} onChange={e=>setDraftCriteria(e.target.checked?[...draftCriteria,c.id]:draftCriteria.filter(id=>id!==c.id))}/>{c.id}: {c.description}</label>)}</fieldset>)}
@@ -661,7 +666,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         </div>}
         {draftMessage && <p role="status">{draftMessage}</p>}
       </section>
-      {capabilities.nativeAssignment && <NativeAssignmentPanel key={projectId} projectId={projectId} view={view} architecture={architecture} packet={draftPacket?.key===draftKey&&!dirtyMain&&!dirtyArch&&brief===main?.brief?draftPacket.packet:null} disabled={busy||!!dirtyMain||!!dirtyArch||brief!==main?.brief} onRefresh={refreshNativeAuthority}/>}
+      {capabilities.nativeAssignment && <NativeAssignmentPanel key={"assign-"+projectId} projectId={projectId} view={view} architecture={architecture} packet={draftPacket?.key===draftKey&&!dirtyMain&&!dirtyArch&&brief===main?.brief?draftPacket.packet:null} disabled={busy||!!dirtyMain||!!dirtyArch||brief!==main?.brief} onRefresh={refreshNativeAuthority}/>}
       {capabilities.aiGeneration && !baselineMode && (
         <p className="text-sm text-muted-foreground">
           AI drafts and code proposals require review. Generation never approves
