@@ -18,7 +18,7 @@ export function baselineError(e:unknown){return authorityError(e)?'Authority cha
 // cleanup-confirm, implementation or publication operation.
 export class BaselineSession {
   private generation=0;private current:BoundBaselinePreview|null=null;private approvalKeys=new Map<string,string>();private approving=false;
-  constructor(private projectId:string,private transport:BaselineTransport=workspaceRequest,private freshKey=()=>crypto.randomUUID()){}
+  constructor(private projectId:string,private transport:BaselineTransport=workspaceRequest,private freshKey:()=>string=()=>crypto.randomUUID()){}
   invalidate(){this.generation++;this.current=null;}
   load(){return this.transport<BaselineView>(this.projectId,'/baseline-validation');}
   async preview(raw:BaselineSelection,version:number){
