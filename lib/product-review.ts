@@ -19,11 +19,34 @@ export interface Inventory {
   reviewPartial: boolean;
   reviews: { number: number; paths: string[] }[];
 }
+export function handoffChecks(text: string, selected?: Flow) {
+  const checks: string[] = [];
+  for (const f of flows) {
+    if (
+      !["intake", "delivery"].includes(f.id) ||
+      !(selected?.id === f.id || f.keywords.test(text))
+    )
+      continue;
+    checks.push(
+      f.outcome,
+      f.id === "intake"
+        ? "Keep the source, service, timeline, message and existing owner. A rejected submission is visible to the manager with a reason. Retry by submission ID. Separate requests from the same person remain separate."
+        : "A rejected handoff returns to its closer with a reason. Keep the original request and retry only in the correct business. An unqualified lead cannot count as revenue.",
+    );
+  }
+  return checks;
+}
 export function plan(text: string) {
   const direct = flows.filter(
     (f) => f.id !== "custom" && f.keywords.test(text),
   );
   if (!direct.length) direct.push(flows[flows.length - 1]);
+  // Lead capture and delivery must stay visible even if the goal also matches a channel.
+  direct.sort(
+    (a, b) =>
+      Number(["intake", "delivery"].includes(b.id)) -
+      Number(["intake", "delivery"].includes(a.id)),
+  );
   return [
     ...new Set([
       ...direct,
@@ -58,6 +81,8 @@ export function projectGaps(view: WorkspaceView, goal: string, flow: Flow) {
   const criteria = direct
     .flatMap((r) => r.acceptanceCriteria.map((c) => c.description))
     .join(" ");
+  for (const check of handoffChecks(goal, flow))
+    if (!criteria.includes(check)) items.push("Check handoff · " + check);
   if (!direct.length)
     items.push(
       "No matching requirement found by keyword. Check existing scope.",
@@ -247,6 +272,7 @@ export function propose(
   };
   const checks = [
     test.trim(),
+    ...handoffChecks(goal, f),
     f.exception + " " + f.recover + ". Retry without duplicate work.",
     "An unauthorized user cannot perform this action or see restricted details.",
     "On mobile and desktop, complete the journey and recover from an empty state.",
@@ -262,7 +288,7 @@ export function propose(
       {
         id: "REQ-" + id,
         description: description + " — " + answer.trim(),
-        acceptanceCriteria: checks.map((description, i) => ({
+        acceptanceCriteria: [...new Set(checks)].map((description, i) => ({
           id: "AC-" + id + "-" + (i + 1),
           description,
         })),
