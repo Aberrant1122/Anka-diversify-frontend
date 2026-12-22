@@ -145,3 +145,68 @@ test("only selected, related checks become draft criteria", () => {
   assert.equal(checks.length, 5);
   assert.match(checks[4].description, /voicemail/);
 });
+
+test("website lead capture includes both sides even when the review is switched to design", () => {
+  for (const goal of [
+    "website inquiry",
+    "Website enquiries",
+    "WordPress contact form",
+    "Get in touch form",
+    "someone fills in a form on our site",
+    "route a website inquiry into Sales",
+    "Contact Form 7",
+    "website leads",
+  ]) {
+    const scope = plan(goal).map((f) => f.id);
+    assert.equal(scope[0], "intake", goal);
+    for (const key of ["review", "promise", "access"])
+      assert.ok(scope.includes(key));
+    const draft = propose(
+      null,
+      "",
+      goal,
+      flows.find((f) => f.id === "review")!,
+      "Manager",
+      "Reuse intake",
+      "One receipt",
+      [],
+    );
+    const checks = draft.requirements[0].acceptanceCriteria
+      .map((c) => c.description)
+      .join(" ");
+    for (const term of ["manager", "duplicate", "retry", "rejected", "receipt"])
+      assert.ok(checks.toLowerCase().includes(term));
+  }
+  for (const goal of [
+    "redesign website header",
+    "Figma contact page design",
+    "website footer",
+  ])
+    assert.ok(plan(goal).every((f) => f.area === "Sphere"));
+  assert.equal(plan("Track a won deal through delivery")[0].id, "delivery");
+});
+test("release evidence fails closed for changed revisions and missing assignments", async () => {
+  const { inspectRelease } = await import("../lib/github-release");
+  const sha = "a".repeat(40),
+    merge = "b".repeat(40);
+  const request = async (path: RequestInfo | URL) =>
+    Response.json(
+      String(path).includes("pulls")
+        ? { head: { sha }, merged: true, merge_commit_sha: merge }
+        : String(path).includes("check-runs")
+          ? {
+              total_count: 1,
+              check_runs: [{ head_sha: sha, conclusion: "success" }],
+            }
+          : [{ sha, id: 1, environment: "production", state: "success" }],
+    );
+  const url = "https://github.com/example/app/pull/1";
+  await assert.rejects(inspectRelease(url, merge, request), /differs/);
+  assert.equal((await inspectRelease(url, sha, request)).deployment, "");
+  const gaps = projectGaps(
+    hydratedWorkspaceFixture().workspace(),
+    "Website inquiry",
+    plan("website inquiry")[0],
+  );
+  assert.ok(gaps.some((s) => s.includes("receipt")));
+});

@@ -8,6 +8,7 @@ import {
 import {
   flows,
   group,
+  handoffChecks,
   impact,
   plan,
   projectGaps,
@@ -88,6 +89,18 @@ function Choices({
   );
 }
 const examples: Record<string, [string, string, string, string]> = {
+  intake: [
+    "Customer match",
+    "One existing owner",
+    "Ambiguous match",
+    "Keep the original submission in manager review without sending anything.",
+  ],
+  delivery: [
+    "Delivery route",
+    "Receiver confirmed",
+    "Receiver unavailable",
+    "Return to the closer with a reason. Keep the original receipt.",
+  ],
   voice: [
     "Call outcome",
     "Connected",
@@ -476,6 +489,7 @@ export function ProductReview({
   );
   const [include, includeChecks] = useState<Record<string, string[]>>({});
   const selected = include[flow.id] || [];
+  const requiredChecks = handoffChecks(goal, flow);
   const add = () => {
     try {
       if (!details.answer.trim())
@@ -575,6 +589,15 @@ export function ProductReview({
           </label>
           {goal.trim() && (
             <>
+              {requiredChecks.length > 0 && (
+                <div className={panel}>
+                  <strong>Required handoff checks</strong>
+                  {requiredChecks.map((check) => (
+                    <p key={check}>{check}</p>
+                  ))}
+                  <p>Included in the draft even if you switch workflows.</p>
+                </div>
+              )}
               <p>Suggested scope and related workflows</p>
               <Choices
                 list={match.map((f) => f.name)}
@@ -762,6 +785,10 @@ export function ProductReview({
       {tab === "Handoff" && (
         <div className={panel}>
           <h4 className="font-semibold">Prepare the Codex assignment</h4>
+          <p>
+            Assignment unconfirmed here. Check the active assignment and its
+            saved scope below before coding.
+          </p>
           <p>
             {dirty
               ? "Review and save your edits first."
