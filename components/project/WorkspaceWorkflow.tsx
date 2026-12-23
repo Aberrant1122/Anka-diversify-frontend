@@ -639,6 +639,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         <h3 className="text-lg font-semibold">Engineering Workshop</h3>
         <p className="text-sm">Discovery · Requirements · Implementation · Review · Release</p>
         <ProductReview key={"review-"+projectId} projectId={projectId} view={view} main={main} brief={brief}
+          onBlueprint={!architecture && !baselineMode && !archRevision ? setArchitecture : undefined}
           disabled={busy||conflicted} dirty={dirtyMain||dirtyArch||dirtyBrief} native={!!capabilities.nativeAssignment}
           onDraft={next=>{setMain(next);setBrief(next.brief);setDraftCriteria([]);}}
           select={ids=>{setDraftCriteria(ids);document.getElementById("review-handoff")?.scrollIntoView?.({block:"start"});}}/>
