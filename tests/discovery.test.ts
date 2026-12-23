@@ -240,3 +240,16 @@ test("conflict decisions stay scoped to their own document section", () => {
   assert.equal(merged.features[0].description, "After");
   assert.equal(merged.decisions[0].description, "Keep");
 });
+
+test("handoff keeps shared workflow dependencies separate from execution order", () => {
+  const m = compileProduct(
+    "Team CRM",
+    ["voice", "incoming", "mail", "access"],
+    [],
+  ).main;
+  const tasks = handoff(m, [], []).tasks;
+  const incoming = tasks.find((t) => t.requirement === "REQ-DV-INCOMING")!;
+  assert(incoming.missing.includes("REQ-DV-COVERAGE"));
+  assert(incoming.related.includes("REQ-DV-VOICE"));
+  assert(!incoming.dependsOn.includes("REQ-DV-VOICE"));
+});

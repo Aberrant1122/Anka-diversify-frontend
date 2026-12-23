@@ -4,6 +4,7 @@ import type {
   ArchitectureDocument,
 } from "./workspace-api";
 import type { Inventory } from "./product-review";
+import { catalog } from "./studio";
 import { deliveryPlan, details } from "./discovery";
 
 export type Source = { path: string; body: string };
@@ -198,14 +199,22 @@ export function handoff(
     const evidence = scan
       .filter((s) => s.findings.some((f) => f.requirement === t.requirement))
       .map((s) => s.path);
+    const id = t.requirement.replace(/^REQ-DV-/, "").toLowerCase();
     const w = details(t.requirement);
+    // Reference workflows can depend on each other in both directions.
+    // Keep these links visible without turning cycles into execution order.
+    const pattern = catalog.find((f) => f.id === id);
+    const related = (pattern?.dependencies ?? []).map(
+      (d) => "REQ-DV-" + d.toUpperCase(),
+    );
     return {
       ...t,
       sourceHints: evidence,
-      screen: w?.name,
+      related,
+      screen: pattern?.name,
       fields: w?.fields,
-      actors: w?.actors,
-      missing: t.dependsOn.filter(
+      actors: w?.actors ?? pattern?.roles,
+      missing: related.filter(
         (id) => !main.requirements.some((r) => r.id === id),
       ),
     };
