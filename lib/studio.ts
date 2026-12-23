@@ -1,3 +1,11 @@
+import {
+  benchmarks,
+  decisionInput,
+  details,
+  resolve,
+  scope,
+  workflows,
+} from "./discovery";
 import { flows } from "./product-flows";
 import type {
   MainDocument,
@@ -33,6 +41,7 @@ function profile(
   };
 }
 export const catalog = [
+  ...workflows,
   profile(
     "chat",
     "Project conversation",
@@ -109,22 +118,59 @@ export const catalog = [
   ...flows.filter((f) => f.id !== "custom"),
 ];
 export function discover(brief: string, paths: string[]) {
-  const matches = catalog
-    .filter(
-      (f) =>
-        f.keywords.test(brief) ||
-        paths.some((p) =>
-          f.keywords.test(
-            p
-              .split("/")
-              .pop()!
-              .replace(/\.[^.]+$/, ""),
-          ),
-        ),
-    )
-    .map((f) => f.id);
-  if (!matches.length) matches.push("record");
-  return [...new Set([...matches, "access"])];
+  const { positive, negative, domains } = scope(brief);
+  const ids = new Set(domains.flatMap((c) => c.ids));
+  const names = paths.slice(0, 30000).map((p) =>
+    p
+      .split("/")
+      .pop()!
+      .replace(/\.[^.]+$/, "")
+      .replace(/([a-z])([A-Z])/g, "$1 $2"),
+  );
+  const patterns: Record<string, RegExp> = {
+    booking:
+      /\b(?:booking|bookings|reserve|reservations?|calendar slots?|schedule appointments?)\b/i,
+    engineering:
+      /\b(?:engineer|deployment|deploy|codex|pull request|diversify|software development)\b/i,
+    voice:
+      /\b(?:dial|dialer|telnyx|quick dial|outbound calls?|voice|phone|calling|calls?)\b/i,
+    incoming: /incoming call|callback|voicemail|inbound call/i,
+    mail: /mailbox|inbox|personal email|email only|communications?|^email$|\bemail\b(?! (?:campaign|release|newsletter))/i,
+    work: /project work|collaborat|task assignment|design assignment|attachment/i,
+    dispatch: /carrier management|freight|trucking|dispatch a load|shipments?/i,
+    review: /figma|milestone|website|wordpress|frame review|brand identity/i,
+    imports:
+      /import contacts|contact import|sheet notes|lead import|customer import|spreadsheet contacts/i,
+    promise: /follow.up|lead|pipeline|meeting|deal|appointment|crm/i,
+  };
+  for (const f of catalog) {
+    const re = patterns[f.id] ?? f.keywords;
+    if (re.test(positive) || names.some((p) => re.test(p))) ids.add(f.id);
+    if (re.test(negative)) ids.delete(f.id);
+  }
+  if (
+    /calls?|voice|phone|dial/i.test(negative) ||
+    /email only/i.test(positive)
+  ) {
+    ids.delete("voice");
+    ids.delete("incoming");
+  }
+  if (/email|mailbox/i.test(negative)) ids.delete("mail");
+  if (/invoice|invoicing/i.test(negative)) ids.delete("invoice");
+  if (
+    /hvac|dispatch\.me/i.test(positive) &&
+    domains.some((d) => d.key === "finance")
+  )
+    ids.add("warranty");
+  if (/warranty/i.test(negative)) ids.delete("warranty");
+  if (
+    domains.some((d) => d.key === "sales") &&
+    /assign leads|lead assignment/i.test(positive)
+  )
+    ids.delete("assignment");
+  if (!ids.size) ids.add("record");
+  ids.add("access");
+  return [...ids];
 }
 function rows(text: string, n: number) {
   if (text.length > 30000)
@@ -188,6 +234,7 @@ export function compileProduct(
   ids: string[],
   sources: string[],
   custom = "",
+  decisions = "",
 ) {
   if (!brief.trim() || brief.length > 12000)
     throw Error("Describe the product in 1–12,000 characters.");
@@ -211,7 +258,7 @@ export function compileProduct(
     features: [],
     journeys: [],
     questions: [],
-    decisions: [],
+    decisions: decisionInput(decisions),
     constraints: [
       "Proposed roles require confirmation. Enforce project access on each request and after role changes.",
       "Support phone and desktop. Preserve progress on interruption. Record actor, change and time without private payloads.",
@@ -220,13 +267,53 @@ export function compileProduct(
       "No business task execution, external sends or production data changes during simulation.",
       "Unselected integrations and automation remain out of scope until approved.",
     ],
-    legacySources: compareSources(sources.join("\n")),
+    legacySources: compareSources(
+      [...new Set([...benchmarks(brief), ...sources])].join("\n"),
+    ),
   };
   const gaps: string[] = [];
+  const { negative } = scope(brief);
+  if (negative.trim())
+    main.exclusions.push("Explicit limits · " + negative.trim());
+  if (!main.legacySources.length)
+    gaps.push(
+      "Research missing. Supply dated vendor evidence and compare implementation options.",
+    );
+  if (selected.some((f) => f.id === "record"))
+    gaps.push(
+      "Discovery incomplete. Define a domain journey or use AI discovery before planning work.",
+    );
+  if (
+    selected.some((f) => f.id === "jobs") &&
+    selected.some((f) => f.id === "invoice")
+  )
+    main.constraints.push(
+      "A billable completed job must link to its invoice or stay in an unbilled review list. Do not create a second invoice on retry.",
+    );
+  if (selected.some((f) => f.id === "inactive"))
+    main.constraints.push(
+      "Only an explicit user action may mark a contact inactive. Do not automate this by age or attempt count.",
+    );
+
   for (const f of selected) {
     const k = "DV-" + f.id.toUpperCase();
     const actors = f.roles.join(" / ");
-    const path = f.actions.join(" → ");
+    const w = details(f.id);
+    const path = w
+      ? w.actions.map((step, i) => w.actors[i] + " · " + step).join(" → ")
+      : f.actions.join(" → ");
+    if (w)
+      main.constraints.push(
+        f.name +
+          " · Required fields · " +
+          w.fields.join(", ") +
+          ". " +
+          w.guard +
+          " Notify " +
+          w.actors[2] +
+          " of unresolved exceptions once per request.",
+      );
+
     main.features.push({
       id: "FEAT-" + k,
       description: f.name + " · " + actors,
@@ -245,19 +332,38 @@ export function compileProduct(
     main.requirements.push({
       id: "REQ-" + k,
       description: f.name + " for " + actors + " · " + path,
-      acceptanceCriteria: [
-        f.outcome,
-        "On interruption or denial, prevent duplicate writes and unauthorized changes. " +
-          f.exception +
-          " → " +
-          f.recover,
-        "On a phone and desktop, complete " +
-          path +
-          " and verify the same saved result after reopening.",
-      ].map((description, i) => ({
-        id: "AC-" + k + "-" + (i + 1),
-        description,
-      })),
+      acceptanceCriteria: w
+        ? [
+            w.outcome,
+            w.guard,
+            w.exception +
+              " → " +
+              w.recover +
+              ". Confirm the original " +
+              w.fields[0] +
+              " remains linked when reopening on mobile.",
+            "Deny an unauthorized attempt to " +
+              w.actions[2].toLowerCase() +
+              ". Retain the last confirmed " +
+              w.fields[1] +
+              " and record the denial.",
+          ].map((description, i) => ({
+            id: "AC-" + k + "-" + (i + 1),
+            description,
+          }))
+        : [
+            f.outcome,
+            "On interruption or denial, prevent duplicate writes and unauthorized changes. " +
+              f.exception +
+              " → " +
+              f.recover,
+            "On a phone and desktop, complete " +
+              path +
+              " and verify the same saved result after reopening.",
+          ].map((description, i) => ({
+            id: "AC-" + k + "-" + (i + 1),
+            description,
+          })),
     });
     main.questions.push({ id: "Q-" + k, question: f.question, blocking: true });
     for (const dep of f.dependencies)
@@ -279,25 +385,8 @@ export function compileProduct(
     throw Error("Split the proposal into smaller changes before staging.");
   return { main, selected, gaps: [...new Set(gaps)] };
 }
-function unique<T extends { id: string }>(a: T[], b: T[]) {
-  return [...a, ...b.filter((v) => !a.some((x) => x.id === v.id))];
-}
-export function mergeMain(
-  a: MainDocument | null,
-  b: MainDocument,
-): MainDocument {
-  if (!a) return b;
-  const union = (x: string[], y: string[]) => [...new Set([...x, ...y])];
-  return {
-    ...a,
-    features: unique(a.features, b.features),
-    requirements: unique(a.requirements, b.requirements),
-    questions: unique(a.questions, b.questions),
-    journeys: unique(a.journeys, b.journeys),
-    constraints: union(a.constraints, b.constraints),
-    exclusions: union(a.exclusions, b.exclusions),
-    legacySources: union(a.legacySources, b.legacySources),
-  };
+export function mergeMain(a: MainDocument | null, b: MainDocument) {
+  return resolve(a, b, []);
 }
 export function blueprint(
   main: MainDocument,
@@ -308,25 +397,57 @@ export function blueprint(
     schemaVersion: 1,
     sourceMain,
     overview: "Proposed design · " + main.purpose,
-    components: main.requirements.map((r, i) => ({
-      id: "COMP-DV-" + (i + 1),
-      description:
+    components: main.requirements.map((r) => {
+      const w = details(r.id);
+      return {
+        id: "COMP-" + r.id.slice(4),
+        description:
+          r.id +
+          " · " +
+          (w
+            ? w.name + " · Fields · " + w.fields.join(", ") + " · " + w.record
+            : r.description),
+      };
+    }),
+    interfaces: main.requirements.map((r) => {
+      const w = details(r.id);
+      return (
         r.id +
-        " · Phone and desktop view → project service → versioned record · " +
-        r.description,
-    })),
-    interfaces: main.requirements.map(
-      (r) =>
-        r.id +
-        " · POST /projects/{project}/changes/" +
-        r.id.toLowerCase() +
-        " with expected version and request ID. Return saved version, 403 on denial or 409 on conflict. Verify · " +
-        r.acceptanceCriteria[0]?.description,
-    ),
+        " · " +
+        (w
+          ? w.service + " · " + w.guard
+          : "Confirm interface and owner for " +
+            r.description.split(" · ")[0] +
+            " · " +
+            r.acceptanceCriteria[0]?.description)
+      );
+    }),
     dataMigrations: [
+      ...main.requirements.flatMap((r) => {
+        const w = details(r.id);
+        return w
+          ? [
+              r.id +
+                " · Map " +
+                w.record +
+                " to existing records. Reconcile counts before switching reads. Recovery · " +
+                w.recover,
+            ]
+          : [];
+      }),
       "Reuse existing records first. If needed, add project, record, revision, actor and request ID. Enforce one result per project and request. Backfill in batches and compare counts before switching reads.",
     ],
     security: [
+      ...main.requirements.flatMap((r) => {
+        const w = details(r.id);
+        return w
+          ? [
+              r.id +
+                " · " +
+                w.actions.map((a, i) => w.actors[i] + " → " + a).join(" / "),
+            ]
+          : [];
+      }),
       "Validate role and tenant on the server. Recheck revoked sessions and deny cross-project reads. Redact logs.",
     ],
     operations: [
@@ -433,8 +554,19 @@ export function readPacket(text: string, project: string, version: number) {
     !p ||
     p.project !== project ||
     p.version !== version ||
-    Object.keys(p).sort().join(",") !==
-      "brief,custom,ids,project,research,version" ||
+    Object.keys(p).some(
+      (k) =>
+        ![
+          "decisions",
+          "brief",
+          "custom",
+          "ids",
+          "project",
+          "research",
+          "version",
+        ].includes(k),
+    ) ||
+    (p.decisions !== undefined && typeof p.decisions !== "string") ||
     typeof p.brief !== "string" ||
     typeof p.custom !== "string" ||
     typeof p.research !== "string" ||
@@ -442,8 +574,15 @@ export function readPacket(text: string, project: string, version: number) {
     p.ids.length > catalog.length
   )
     throw Error("Use the current project and revision input packet only.");
-  compileProduct(p.brief, p.ids, compareSources(p.research), p.custom);
+  compileProduct(
+    p.brief,
+    p.ids,
+    compareSources(p.research),
+    p.custom,
+    p.decisions,
+  );
   return p as {
+    decisions?: string;
     project: string;
     version: number;
     ids: string[];

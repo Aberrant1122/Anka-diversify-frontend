@@ -44,6 +44,14 @@ export function documentText(
       ...design.security,
       ...design.operations,
       ...design.repositories.map((r) => r.id + " @ " + r.baseline),
+      ...design.units.flatMap((u) => [
+        u.id +
+          " · " +
+          u.repositoryId +
+          " · " +
+          u.files.map((f) => f.path).join(", "),
+        ...u.checks.map((c) => c.criterionId + " · presence only · " + c.path),
+      ]),
       ...design.questions.map((q) => q.question),
     ],
     ["Current project audit", ...audit],

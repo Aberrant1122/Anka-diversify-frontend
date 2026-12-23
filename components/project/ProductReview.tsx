@@ -340,6 +340,7 @@ function Preview({
   );
 }
 type Props = {
+  aiDiscovery?: (goal:string,context:string)=>void;
   onBlueprint?: (a: import("../../lib/workspace-api").ImplementationArchitectureDocument) => void;
   projectId: string;
   view: WorkspaceView;
@@ -352,6 +353,7 @@ type Props = {
   select: (ids: string[]) => void;
 };
 export function ProductReview({
+  aiDiscovery,
   onBlueprint,
   projectId,
   view,
@@ -477,7 +479,8 @@ export function ProductReview({
       if (due) void run(due.id);
     };
     window.addEventListener("focus", recheck);
-    return () => window.removeEventListener("focus", recheck);
+    const interval = window.setInterval(recheck,60000);
+    return () => { window.clearInterval(interval); window.removeEventListener("focus", recheck); };
   }, [checking, disabled, maps, run, view.repositories]);
   useEffect(
     () => () => {
@@ -532,7 +535,7 @@ export function ProductReview({
       aria-label="Product review"
       className="min-w-0 space-y-4 rounded-xl border bg-card font-sans p-3 text-sm text-card-foreground [overflow-wrap:anywhere] sm:p-5"
     >
-      <ProductStudio key={projectId+"-"+view.head.stateVersion} {...{projectId,view,main,brief,disabled,dirty,onDraft,onBlueprint,reports,run,checking,error}} architecture={state.linked ? saved.architecture : null} />
+      <ProductStudio key={projectId+"-"+view.head.stateVersion} {...{projectId,view,main,brief,disabled,dirty,onDraft,aiDiscovery,onBlueprint,reports,run,checking,error}} architecture={state.linked ? saved.architecture : null} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground">

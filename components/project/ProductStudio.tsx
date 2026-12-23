@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, useRef } from "react";
 import type {
   WorkspaceView,
   MainDocument,
@@ -12,7 +12,6 @@ import {
   discover,
   compileProduct,
   compareSources,
-  mergeMain,
   reviewMap,
   simulate,
   readPacket,
@@ -20,7 +19,23 @@ import {
 } from "../../lib/studio";
 import { documentText, researchPrompt } from "../../lib/studio-report";
 
+import { bindReview, policyWarnings } from "../../lib/bindings";
+import { JourneyPreview } from "./JourneyPreview";
+import {
+  details,
+  conflicts,
+  resolve,
+  discoveryInstruction,
+} from "../../lib/discovery";
+import {
+  handoff,
+  inspectSources,
+  monitoring,
+  summary,
+  type Inspection,
+} from "../../lib/inspection";
 type Props = {
+  aiDiscovery?: (goal: string, context: string) => void;
   view: WorkspaceView;
   projectId: string;
   main: MainDocument | null;
@@ -165,13 +180,13 @@ function Prototype({
             </>
           ) : done ? (
             <p>{flow.outcome}</p>
-          ) : role !== flow.roles[step % flow.roles.length] ? (
+          ) : role !== flow.roles[0] ? (
             <button
               type="button"
               className={button}
-              onClick={() => as(flow.roles[step % flow.roles.length])}
+              onClick={() => as(flow.roles[0])}
             >
-              Continue as {flow.roles[step % flow.roles.length]}
+              Continue as {flow.roles[0]}
             </button>
           ) : (
             <button
@@ -201,7 +216,7 @@ function Prototype({
         </div>
       </div>
       <p>
-        Illustrative role rotation only. Confirm actual permissions and handoffs
+        Primary actor walkthrough only. Confirm actual permissions and handoffs
         before implementation.
       </p>
     </div>
@@ -234,6 +249,7 @@ export function ProductStudio(props: Props) {
   );
 }
 function StudioBody({
+  aiDiscovery,
   view,
   projectId,
   main,
@@ -248,6 +264,11 @@ function StudioBody({
   checking,
   error,
 }: Props) {
+  const [decisions, record] = useState(""),
+    [scan, inspect] = useState<Inspection>([]),
+    [resolutions, choose] = useState<Record<string, string>>({});
+  const [mapping, map] = useState("");
+  const readId = useRef(0);
   const [tab, go] = useState(0),
     [goal, edit] = useState(brief || main?.brief || ""),
     [research, enter] = useState(""),
@@ -256,7 +277,7 @@ function StudioBody({
     [notice, say] = useState(""),
     [choice, pick] = useState(""),
     [manual, set] = useState<string[] | null>(null),
-    [existing, useExisting] = useState(!!main);
+    [existing, setExisting] = useState(!!main);
   const ids = manual ?? discover(goal, []);
   const input = {
     project: projectId,
@@ -264,19 +285,36 @@ function StudioBody({
     brief: goal,
     ids,
     research,
+    decisions,
     custom,
   };
   const revision = view.documents.find((d) => d.id === view.head.mainId);
   const result = (() => {
     try {
-      return compileProduct(goal, ids, compareSources(research), custom);
+      return compileProduct(
+        goal,
+        ids,
+        compareSources(research),
+        custom,
+        decisions,
+      );
     } catch (e) {
       return e instanceof Error ? e : new Error("Check inputs.");
     }
   })();
   const draft = result instanceof Error ? null : result;
+  const issues = draft ? conflicts(main, draft.main) : [];
+  const keyFor = (issue: (typeof issues)[number]) => JSON.stringify(issue);
+  const pending = issues.some((x) => !resolutions[keyFor(x)]);
+  const replacements = issues
+    .filter((x) => resolutions[keyFor(x)] === "replace")
+    .map((x) => x.key + ":" + x.id);
   const active =
-    existing && main ? main : draft ? mergeMain(main, draft.main) : null;
+    existing && main
+      ? main
+      : draft
+        ? resolve(main, draft.main, replacements)
+        : null;
   const design = active
     ? blueprint(
         active,
@@ -286,9 +324,42 @@ function StudioBody({
         view.repositories,
       )
     : null;
+  const binding = (() => {
+    try {
+      return active && design
+        ? bindReview(active, design, reports, mapping)
+        : null;
+    } catch (err) {
+      return err instanceof Error ? err : new Error("Check the mapping.");
+    }
+  })();
+  const warnings = active ? policyWarnings(active) : [];
   const checks = active
     ? reviewMap(active, existing && !dirty ? architecture : null, reports)
     : [];
+  checks.push(
+    ...warnings,
+    ...monitoring(view, architecture, reports),
+    ...summary(scan),
+  );
+  if (!existing && pending)
+    checks.push(
+      "Unresolved conflicts. Preview retains prior entries until reviewed.",
+    );
+  const plan = active
+    ? {
+        project: projectId,
+        stateVersion: view.head.stateVersion,
+        mainId: view.head.mainId,
+        architectureId: view.head.architectureId,
+        mainHash: revision?.contentHash,
+        source: existing && !dirty ? "current" : "proposal",
+        policyWarnings: warnings,
+        proposedUnits: binding instanceof Error ? [] : binding?.units,
+        unresolved: (!existing && pending) || binding instanceof Error,
+        ...handoff(active, reports, scan),
+      }
+    : null;
   const title =
     "Diversify · " +
     projectId +
@@ -305,10 +376,16 @@ function StudioBody({
     active && design
       ? title +
         "\n\n" +
-        documentText(active, design, existing ? [] : draft?.gaps || [], checks)
+        documentText(
+          active,
+          binding instanceof Error ? design : (binding ?? design),
+          existing ? [] : draft?.gaps || [],
+          checks,
+        )
       : "";
   const flow =
     draft?.selected.find((x) => x.id === choice) || draft?.selected[0];
+  const scenario = details(flow?.id ?? "");
   function attempt(fn: () => void) {
     try {
       say("");
@@ -327,7 +404,7 @@ function StudioBody({
     "Chat & Codex",
   ];
   return (
-    <div className="mt-4 min-w-0 space-y-4">
+    <div className="mt-4 min-w-0 space-y-4 [overflow-wrap:anywhere]">
       <nav className={wrap} aria-label="Studio views">
         {panels.map((name, i) => (
           <button
@@ -350,6 +427,35 @@ function StudioBody({
       </p>
       {tab === 0 && (
         <>
+          <div className={wrap}>
+            {[
+              [
+                "Project delivery",
+                "Marketing project work with design approvals and newsletter scheduling",
+              ],
+              [
+                "Sales CRM",
+                "Shared sales CRM with manual contact cleanup and appointment-only trainees",
+              ],
+              [
+                "Finance",
+                "Multi-company accounting and finance with an HVAC pilot, work orders, warranty payments, credit cards and monthly reporting",
+              ],
+            ].map(([name, example]) => (
+              <button
+                key={name}
+                className={button}
+                type="button"
+                onClick={() => {
+                  edit(goal.trim() ? goal.trim() + "\n" + example : example);
+                  set(null);
+                  setExisting(false);
+                }}
+              >
+                + {name}
+              </button>
+            ))}
+          </div>
           <label className="block font-semibold">
             What should the product let people do?
             <textarea
@@ -358,7 +464,7 @@ function StudioBody({
               value={goal}
               onChange={(e) => {
                 edit(e.target.value);
-                useExisting(false);
+                setExisting(false);
               }}
             />
           </label>
@@ -367,7 +473,7 @@ function StudioBody({
               type="button"
               className={button}
               onClick={() => {
-                useExisting(false);
+                setExisting(false);
                 set(null);
               }}
             >
@@ -378,7 +484,7 @@ function StudioBody({
               disabled={!reports.length}
               className={button}
               onClick={() => {
-                useExisting(false);
+                setExisting(false);
                 set(
                   discover(
                     goal,
@@ -390,6 +496,70 @@ function StudioBody({
               Include repository hints
             </button>
           </div>
+          <label className="block">
+            Decisions from your project · one key | decision per line
+            <textarea
+              aria-label="Decision history"
+              className={field}
+              rows={2}
+              placeholder="scope | Keep role grants explicit"
+              value={decisions}
+              onChange={(e) => {
+                record(e.target.value);
+                setExisting(false);
+              }}
+            />
+          </label>
+          {main?.decisions.map((d) => (
+            <p key={d.id}>
+              {d.id} · {d.description}
+            </p>
+          ))}
+          {aiDiscovery ? (
+            <>
+              <button
+                type="button"
+                className={button}
+                disabled={
+                  !draft ||
+                  disabled ||
+                  dirty ||
+                  pending ||
+                  (existing && issues.length > 0)
+                }
+                onClick={() =>
+                  aiDiscovery(
+                    goal,
+                    JSON.stringify({
+                      decisions: active?.decisions,
+                      custom,
+                      preserveCurrent: issues
+                        .filter((x) => resolutions[keyFor(x)] === "keep")
+                        .map((x) => [x.key, x.id]),
+                      acceptedEdits: issues
+                        .filter((x) => resolutions[keyFor(x)] === "replace")
+                        .map((x) => [x.key, x.next]),
+                      research: draft?.main.legacySources,
+                      selected: ids,
+                    }),
+                  )
+                }
+              >
+                Generate a new Main revision with AI
+              </button>
+              <p>
+                Uses the configured provider and saves a draft revision. Save
+                pending editor changes first. To retain new research citations,
+                stage the specification and save Main before generation.
+                Approval stays separate.
+              </p>
+            </>
+          ) : (
+            <p>
+              Local suggestions only. Use the discovery brief in Chat &amp;
+              Codex for AI review.
+            </p>
+          )}
           <p>
             Suggested workflows · select only those in scope. File names are
             hints.
@@ -402,7 +572,7 @@ function StudioBody({
                 className={button}
                 aria-pressed={ids.includes(f.id)}
                 onClick={() => {
-                  useExisting(false);
+                  setExisting(false);
                   set(
                     ids.includes(f.id)
                       ? ids.filter((x) => x !== f.id)
@@ -424,7 +594,7 @@ function StudioBody({
               value={custom}
               onChange={(e) => {
                 define(e.target.value);
-                useExisting(false);
+                setExisting(false);
               }}
             />
           </label>
@@ -444,7 +614,8 @@ function StudioBody({
       {tab === 1 && (
         <>
           <p>
-            Research in ChatGPT using a sanitized description. Paste dated
+            Dated reference examples appear for supported domains. Refresh
+            research in ChatGPT using a sanitized description. Paste dated
             findings here. Sources are supplied by the reviewer and require
             verification.
           </p>
@@ -457,7 +628,7 @@ function StudioBody({
               value={research}
               onChange={(e) => {
                 enter(e.target.value);
-                useExisting(false);
+                setExisting(false);
               }}
             />
           </label>
@@ -485,7 +656,11 @@ function StudioBody({
               </option>
             ))}
           </select>
-          <Prototype key={JSON.stringify(flow)} flow={flow} />
+          {scenario ? (
+            <JourneyPreview key={scenario.id} flow={scenario} />
+          ) : (
+            <Prototype key={JSON.stringify(flow)} flow={flow} />
+          )}
         </>
       )}
       {[2, 4, 5, 6].includes(tab) && main && (
@@ -494,7 +669,7 @@ function StudioBody({
             type="button"
             className={button}
             aria-pressed={existing}
-            onClick={() => useExisting(true)}
+            onClick={() => setExisting(true)}
           >
             Current editor
           </button>
@@ -502,7 +677,7 @@ function StudioBody({
             type="button"
             className={button}
             aria-pressed={!existing}
-            onClick={() => useExisting(false)}
+            onClick={() => setExisting(false)}
           >
             Preview additions
           </button>
@@ -511,19 +686,55 @@ function StudioBody({
       {tab === 2 && active && (
         <>
           <p>{title}</p>
+          {warnings.map((x) => (
+            <p key={x} role="alert">
+              {x}
+            </p>
+          ))}
           {!existing && (
             <>
               <p>
-                Existing purpose, decisions and matching IDs stay unchanged.
-                Edit existing items in Main below.
+                Existing purpose stays unchanged. Review each matching ID before
+                staging. Edit existing items in Main below.
               </p>
+              {issues.map((issue) => (
+                <fieldset
+                  key={issue.key + ":" + issue.id}
+                  className="min-w-0 space-y-2 rounded-lg border p-3"
+                >
+                  <legend>{issue.id} · changed</legend>
+                  {(["keep", "replace"] as const).map((choice) => (
+                    <label key={choice} className="block">
+                      <input
+                        type="radio"
+                        name={issue.key + ":" + issue.id}
+                        checked={resolutions[keyFor(issue)] === choice}
+                        onChange={() =>
+                          choose({ ...resolutions, [keyFor(issue)]: choice })
+                        }
+                      />{" "}
+                      {choice === "keep" ? "Keep current" : "Use proposed"}
+                      <pre className="overflow-auto whitespace-pre-wrap text-xs">
+                        {JSON.stringify(
+                          choice === "keep" ? issue.prior : issue.next,
+                          null,
+                          2,
+                        )}
+                      </pre>
+                    </label>
+                  ))}
+                </fieldset>
+              ))}
               <button
                 type="button"
                 className={button}
-                disabled={disabled || !!(main && brief !== main.brief)}
+                disabled={
+                  disabled || pending || !!(main && brief !== main.brief)
+                }
                 onClick={() => {
                   onDraft(active);
-                  useExisting(true);
+                  map("");
+                  setExisting(true);
                   say(
                     "Unsaved Main updated. Review and save in the editor below.",
                   );
@@ -551,14 +762,50 @@ function StudioBody({
             Proposed architecture · existing designs stay intact. Reconcile with
             the saved Main before mapping implementation units.
           </p>
+          {existing && revision && !dirty && onBlueprint && (
+            <details className="space-y-2 rounded-lg border p-3">
+              <summary>Map criteria to existing code and tests</summary>
+              <p>
+                Inspect the repository in Audit. One line per criterion. Include
+                all criteria for each selected requirement. This proposes
+                modifications and static presence checks only.
+              </p>
+              {reports.map((r) => (
+                <p key={r.repositoryId}>
+                  {r.repositoryId} · {r.head}
+                </p>
+              ))}
+              <label>
+                Criterion ID | repository ID | full revision | source path |
+                test path | expected test text
+                <textarea
+                  className={field}
+                  value={mapping}
+                  onChange={(e) => map(e.target.value)}
+                />
+              </label>
+              {binding instanceof Error ? (
+                <p role="alert">{binding.message}</p>
+              ) : (
+                <p>{binding?.units.length} proposed units</p>
+              )}
+            </details>
+          )}
           <button
             type="button"
             disabled={
-              !onBlueprint || !existing || !revision || dirty || disabled
+              !binding ||
+              binding instanceof Error ||
+              !onBlueprint ||
+              !existing ||
+              !revision ||
+              dirty ||
+              disabled
             }
             className={button}
             onClick={() => {
-              onBlueprint?.(design);
+              if (binding && !(binding instanceof Error))
+                onBlueprint?.(binding);
               say(
                 "Unsaved architecture staged. Review repository bindings and add implementation units below.",
               );
@@ -580,6 +827,51 @@ function StudioBody({
       )}
       {tab === 5 && (
         <>
+          <label className="block">
+            Inspect selected source and tests locally
+            <input
+              type="file"
+              multiple
+              className={field}
+              onChange={async (e) => {
+                const files = Array.from(e.target.files ?? []),
+                  attemptId = ++readId.current;
+                inspect([]);
+                say("");
+                try {
+                  if (
+                    files.length > 80 ||
+                    files.some((f) => f.size > 400000) ||
+                    files.reduce((n, f) => n + f.size, 0) > 4000000
+                  )
+                    throw Error(
+                      "Inspect up to 80 source files, 400 KB each and 4 MB total.",
+                    );
+                  const inputs = await Promise.all(
+                    files.map(async (f) => ({
+                      path: f.name,
+                      body: await f.text(),
+                    })),
+                  );
+                  if (attemptId === readId.current)
+                    inspect(inspectSources(inputs));
+                } catch (err) {
+                  if (attemptId === readId.current)
+                    say(
+                      err instanceof Error
+                        ? err.message
+                        : "Cannot inspect these files.",
+                    );
+                }
+              }}
+            />
+          </label>
+          <p>
+            Local source is unbound. Only filenames, declarations and review
+            hints enter the report. Do not include secrets. Use the pinned Codex
+            inspection for revision evidence.
+          </p>
+          {!active && summary(scan).map((x, i) => <p key={i}>{x}</p>)}
           <div className={wrap}>
             {view.repositories.map((r) => (
               <button
@@ -595,8 +887,9 @@ function StudioBody({
           </div>
           {error && <p role="alert">{error}</p>}
           <p>
-            Path and coverage review only. Inspect code and run checks before
-            confirming behavior.
+            Connected inventory checks paths. Local checks identify patterns and
+            declarations. Inspect code and run checks before confirming
+            behavior.
           </p>
           {view.repositories
             .filter((r) => !reports.some((i) => i.repositoryId === r.id))
@@ -616,9 +909,37 @@ function StudioBody({
       )}
       {tab === 6 && (
         <>
+          <div className={wrap}>
+            <button
+              type="button"
+              className={button}
+              onClick={() =>
+                save(
+                  "discovery-brief.txt",
+                  discoveryInstruction +
+                    "\n" +
+                    researchPrompt +
+                    "\nReturn the same JSON fields. Add missing journeys under custom as key | screen | actor | action > action | exception | expected result. Keep source dates and HTTPS links. Proposals only.\n" +
+                    JSON.stringify(input, null, 2),
+                )
+              }
+            >
+              Download AI discovery brief
+            </button>
+            <button
+              type="button"
+              className={button}
+              disabled={!plan || plan.unresolved}
+              onClick={() =>
+                save("codex-scope.json", JSON.stringify(plan, null, 2))
+              }
+            >
+              Download scoped Codex tasks
+            </button>
+          </div>
           <p>
             Download the input JSON for ChatGPT. Keep project and version
-            unchanged. Return only the six input fields. Review private content
+            unchanged. Return only the input fields. Review private content
             before sharing. Imported suggestions never grant approval.
           </p>
           <button
@@ -648,8 +969,10 @@ function StudioBody({
                 edit(p.brief);
                 enter(p.research);
                 define(p.custom);
+                record(p.decisions ?? "");
+                choose({});
                 set(p.ids);
-                useExisting(false);
+                setExisting(false);
                 go(0);
                 say("Imported into preview only.");
               })

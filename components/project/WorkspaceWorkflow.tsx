@@ -1,6 +1,7 @@
 "use client";
 import { collectDrafts, readDrafts, restoreDrafts, storageKey, type Drafts } from "@/lib/workspace-drafts";
 import { BaselineValidationPanel } from "./BaselineValidationPanel";
+import { discoveryInstruction } from "../../lib/discovery";
 import { ProductReview } from "./ProductReview";
 import { WorkflowLab } from "./WorkflowLab";
 import { NativeAssignmentPanel } from "./NativeAssignmentPanel";
@@ -469,20 +470,22 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
       setBusy(false);
     }
   };
-  const generate = (kind: "MAIN" | "ARCHITECTURE" | "CODE_PROPOSAL") =>
+  const generate = (kind: "MAIN" | "ARCHITECTURE" | "CODE_PROPOSAL", studio?: {goal:string;context:string}) =>
     act(async () => {
+      const context = studio?.context || "";
+      if(context.length>15000)throw Error("Shorten the discovery input before generating a revision.");
       const body = {
         kind,
-        brief,
+        brief: studio?.goal ?? brief,
         expectedVersion: view.head.stateVersion,
         idempotencyKey: crypto.randomUUID(),
-        instruction:
-          (kind === "ARCHITECTURE" ? architectureReason : reason).trim() ||
+        instruction: (kind==="CODE_PROPOSAL"?"":discoveryInstruction+" Data supplied for review · "+context+" ") +
+          ((kind === "ARCHITECTURE" ? architectureReason : reason).trim() ||
           (kind === "MAIN"
             ? "Generate the Main Document from the brief"
             : kind === "ARCHITECTURE"
               ? "Reconcile Architecture to the exact current Main Document"
-              : "Implement only the selected approved Architecture units"),
+              : "Implement only the selected approved Architecture units")),
       };
       const operation = await workspaceRequest<GenerationOperation>(
         projectId,
@@ -639,6 +642,7 @@ export function WorkspaceWorkflow({ projectId }: { projectId: string }) {
         <h3 className="text-lg font-semibold">Engineering Workshop</h3>
         <p className="text-sm">Discovery · Requirements · Implementation · Review · Release</p>
         <ProductReview key={"review-"+projectId} projectId={projectId} view={view} main={main} brief={brief}
+          aiDiscovery={capabilities.aiGeneration&&!baselineMode?(goal,context)=>generate("MAIN",{goal,context}):undefined}
           onBlueprint={!architecture && !baselineMode && !archRevision ? setArchitecture : undefined}
           disabled={busy||conflicted} dirty={dirtyMain||dirtyArch||dirtyBrief} native={!!capabilities.nativeAssignment}
           onDraft={next=>{setMain(next);setBrief(next.brief);setDraftCriteria([]);}}
