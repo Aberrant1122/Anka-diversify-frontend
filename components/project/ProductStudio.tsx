@@ -20,6 +20,8 @@ import {
 import { documentText, researchPrompt } from "../../lib/studio-report";
 
 import { bindReview, policyWarnings } from "../../lib/bindings";
+import { lostRules } from "../../lib/decision-pilot";
+import { DecisionPilot } from "./DecisionPilot";
 import { JourneyPreview } from "./JourneyPreview";
 import {
   details,
@@ -333,7 +335,18 @@ function StudioBody({
       return err instanceof Error ? err : new Error("Check the mapping.");
     }
   })();
-  const warnings = active ? policyWarnings(active) : [];
+  const lost = active ? lostRules(main, active) : [];
+  const warnings = active
+    ? [
+        ...policyWarnings(active),
+        ...lost.map(
+          (id) =>
+            "Catalog additions conflict with " +
+            id +
+            ". Keep the reviewed check or deselect the conflicting workflow in Discover.",
+        ),
+      ]
+    : [];
   const checks = active
     ? reviewMap(active, existing && !dirty ? architecture : null, reports)
     : [];
@@ -356,7 +369,8 @@ function StudioBody({
         source: existing && !dirty ? "current" : "proposal",
         policyWarnings: warnings,
         proposedUnits: binding instanceof Error ? [] : binding?.units,
-        unresolved: (!existing && pending) || binding instanceof Error,
+        unresolved:
+          lost.length > 0 || (!existing && pending) || binding instanceof Error,
         ...handoff(active, reports, scan),
       }
     : null;
@@ -496,6 +510,36 @@ function StudioBody({
               Include repository hints
             </button>
           </div>
+          <DecisionPilot
+            key={JSON.stringify([
+              projectId,
+              view.head.stateVersion,
+              revision?.contentHash,
+            ])}
+            anchor={{
+              project: projectId,
+              version: view.head.stateVersion,
+              mainId: view.head.mainId ?? null,
+              hash: revision?.contentHash ?? null,
+            }}
+            main={main}
+            brief={goal}
+            approved={
+              !!revision &&
+              !!view.head.approvalId &&
+              view.approvals?.some(
+                (a) =>
+                  a.id === view.head.approvalId && a.mainId === revision.id,
+              )
+            }
+            dirty={dirty}
+            blocked={disabled || !!(main && brief !== main.brief)}
+            onDraft={(next) => {
+              onDraft(next);
+              map("");
+              setExisting(true);
+            }}
+          />
           <label className="block">
             Decisions from your project · one key | decision per line
             <textarea
@@ -522,6 +566,7 @@ function StudioBody({
                 className={button}
                 disabled={
                   !draft ||
+                  lost.length > 0 ||
                   disabled ||
                   dirty ||
                   pending ||
@@ -729,7 +774,10 @@ function StudioBody({
                 type="button"
                 className={button}
                 disabled={
-                  disabled || pending || !!(main && brief !== main.brief)
+                  disabled ||
+                  lost.length > 0 ||
+                  pending ||
+                  !!(main && brief !== main.brief)
                 }
                 onClick={() => {
                   onDraft(active);
