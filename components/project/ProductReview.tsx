@@ -1,4 +1,5 @@
 "use client";
+import { ProductStudio } from "./ProductStudio";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import {
   workspaceRequest,
@@ -339,6 +340,7 @@ function Preview({
   );
 }
 type Props = {
+  onBlueprint?: (a: import("../../lib/workspace-api").ImplementationArchitectureDocument) => void;
   projectId: string;
   view: WorkspaceView;
   main: MainDocument | null;
@@ -350,6 +352,7 @@ type Props = {
   select: (ids: string[]) => void;
 };
 export function ProductReview({
+  onBlueprint,
   projectId,
   view,
   main,
@@ -529,6 +532,7 @@ export function ProductReview({
       aria-label="Product review"
       className="min-w-0 space-y-4 rounded-xl border bg-card font-sans p-3 text-sm text-card-foreground [overflow-wrap:anywhere] sm:p-5"
     >
+      <ProductStudio key={projectId+"-"+view.head.stateVersion} {...{projectId,view,main,brief,disabled,dirty,onDraft,onBlueprint,reports,run,checking,error}} architecture={state.linked ? saved.architecture : null} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
