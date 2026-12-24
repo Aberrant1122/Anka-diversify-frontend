@@ -18,6 +18,9 @@ const describe = (d: ReturnType<typeof generate>) => ({
 const fingerprint = createHash("sha256");
 for (const file of [
   "lib/studio.ts",
+  "lib/finance-scope.ts",
+  "lib/month-review.ts",
+  "lib/task-context.ts",
   "lib/decision-pilot.ts",
   "lib/workflow-preview.ts",
   "lib/discovery.ts",
@@ -119,7 +122,7 @@ for (const { id, brief, prior, proposed, expected } of inputs.cases) {
   console.log(
     JSON.stringify({
       ...record,
-      route: "local-baseline",
+      route: "current-bulk",
       attempt: 1,
       model: "deterministic",
       incrementalUSD: 0,

@@ -1,4 +1,5 @@
 "use client";
+import { useStudioText } from "../../lib/studio-memory";
 import { useState } from "react";
 import type { MainDocument } from "../../lib/workspace-api";
 import {
@@ -17,8 +18,10 @@ const field = "mt-1 w-full rounded-lg border bg-background p-3 text-base";
 const button =
   "min-h-11 rounded-lg border px-3 py-2 text-left font-medium hover:bg-muted disabled:opacity-50";
 type Props = {
+  onInclude: (line: string) => void;
   anchor: Anchor;
   main: MainDocument | null;
+  draft?: MainDocument;
   brief: string;
   approved: boolean;
   blocked: boolean;
@@ -27,19 +30,21 @@ type Props = {
 };
 export function DecisionPilot({
   anchor,
+  onInclude,
   main,
+  draft,
   brief,
   approved,
   blocked,
   dirty,
   onDraft,
 }: Props) {
-  const [input, setInput] = useState(""),
+  const [input, setInput, canRecover] = useStudioText(anchor, "instruction"),
     [notice, say] = useState(""),
-    [response, setResponse] = useState("");
+    [response, setResponse] = useStudioText(anchor, "suggestion");
   const available = brief.trim() && brief.length <= 12000;
   if (!available) return <p>Enter a short product brief to start a review.</p>;
-  const base = main ?? blankMain(brief);
+  const base = main ?? draft ?? blankMain(brief);
   const proposal = reviewRule(base, anchor, input);
   const local = explore(brief);
   let suggestion = local,
@@ -92,8 +97,9 @@ export function DecisionPilot({
       </label>
       {!proposal && input.trim() && (
         <p role="status">
-          No confident match. Rephrase one rule or review it manually in Main.
-          Nothing changed.
+          No confident match. Which role, condition and expected outcome should
+          this change? Review the exact instruction manually in Main. Nothing
+          changed.
         </p>
       )}
       {proposal && (
@@ -186,7 +192,9 @@ export function DecisionPilot({
               className={button}
               onClick={() =>
                 say(
-                  "Deferred in this session. Nothing saved. Revisit the proposal here before leaving.",
+                  canRecover
+                    ? "Deferred in this tab for the same revision. Main unchanged."
+                    : "Deferred in this session. Keep this page open.",
                 )
               }
             >
@@ -228,6 +236,41 @@ export function DecisionPilot({
               <p key={g}>{g}</p>
             ))}
           </div>
+        )}
+        {suggestion !== local && (
+          <button
+            type="button"
+            className={button}
+            onClick={() => {
+              const safe = (value: string) =>
+                value.replace(/[|>\r\n]/g, " ").trim();
+              const actions = suggestion.normal
+                .split(/→|>/)
+                .map(safe)
+                .filter(Boolean);
+              if (actions.length < 2) actions.push("Verify the saved outcome");
+              const line = [
+                "assisted",
+                "Assisted review",
+                safe(suggestion.actors),
+                actions.slice(0, 10).join(" > "),
+                safe(suggestion.exception),
+                safe(
+                  [
+                    suggestion.records,
+                    suggestion.denied,
+                    suggestion.notify,
+                    suggestion.recovery,
+                    ...suggestion.questions,
+                  ].join(" · "),
+                ),
+              ].join(" | ");
+              onInclude(line);
+              say("Added to temporary custom journeys. Review before staging.");
+            }}
+          >
+            Include as a draft journey
+          </button>
         )}
         <strong>Open questions</strong>
         <ol className="list-decimal pl-5">

@@ -41,7 +41,14 @@ function policy(
   check: string,
 ) {
   const requirement = "REQ-DV-" + flow;
-  const criterion = "AC-DV-" + flow + "-" + (flow === "CLOSE" ? key : "1");
+  const criterion =
+    "AC-DV-" +
+    flow +
+    "-" +
+    (flow === "CLOSE" ||
+    ["ELIGIBILITY", "SETTLEMENT", "REFUND", "OUTBOUND"].includes(key)
+      ? key
+      : "1");
   return {
     key,
     requirement,
@@ -56,12 +63,98 @@ function policy(
   };
 }
 // Recognize positive, single instructions only. Unknown wording goes to manual review.
-function parse(text: string) {
+function parse(text: string): ReturnType<typeof policy> | null {
   const line = text
     .trim()
     .replace(/\.$/, "")
     .replace(/\s+/g, " ")
     .toLowerCase();
+  if (
+    /^(?:recognize|recognise|record) (?:income|revenue) when (?:the )?(?:warranty )?(?:payment|receipt) (?:lands in|reaches|posts to) (?:our |the )?bank account$/.test(
+      line,
+    )
+  )
+    return parse("Use the receipt date to recognize income.");
+  if (
+    /^(?:count|include|recognize|recognise) only (?:confirmed|verified) (?:home )?warranty (?:receipts|deposits)$/.test(
+      line,
+    )
+  )
+    return policy(
+      "ELIGIBILITY",
+      "QUEUE",
+      "confirmed",
+      "Accountant",
+      "Review incoming funds",
+      "Payer and evidence confirmed",
+      "Recognize eligible warranty income",
+      "Hold unknown sources outside the result.",
+      "Count only confirmed warranty receipts by payer. An unknown deposit stays visible without increasing income.",
+    );
+  if (
+    /^(?:exclude|omit) (?:payments to (?:our |the )?(?:own )?credit card|(?:our )?credit[- ]card payments) from expenses$/.test(
+      line,
+    )
+  )
+    return policy(
+      "SETTLEMENT",
+      "PAIR",
+      "paired",
+      "Bookkeeper",
+      "Statement review",
+      "Both legs match",
+      "Exclude the settlement from expenses",
+      "Hold unmatched legs.",
+      "Count the purchase once. Pair the bank debit with the card credit for zero additional expense.",
+    );
+  if (
+    /^(?:match|link) (?:a |each )?(?:supplier )?refunds? to (?:its |the |their )?original purchases?$/.test(
+      line,
+    )
+  )
+    return policy(
+      "REFUND",
+      "PAIR",
+      "linked",
+      "Accountant",
+      "Refund arrives",
+      "Original purchase identified",
+      "Reduce the original category",
+      "Hold unmatched credits.",
+      "A linked refund of 20 reduces the original 200 expense to 180. Reject duplicate refunds.",
+    );
+  if (
+    /^(?:block|prevent) (?:month close|finalization) (?:if|when) (?:any|an) account is missing$/.test(
+      line,
+    )
+  )
+    return policy(
+      "COVERAGE",
+      "CLOSE",
+      "required",
+      "Accountant",
+      "Close request",
+      "All accounts present",
+      "Verify every statement",
+      "Block a missing account.",
+      "Even if net profit agrees, a missing account or an unexplained difference blocks finalization.",
+    );
+  if (
+    /^(?:do not|never) (?:send|email) invoices (?:during|in) (?:the )?pilot$/.test(
+      line,
+    )
+  )
+    return policy(
+      "OUTBOUND",
+      "INVOICE",
+      "off",
+      "Billing reviewer",
+      "Pilot invoice preview",
+      "Pilot is active",
+      "Prepare draft only",
+      "No external sends.",
+      "During the pilot, no send or retry may leave the workspace. Keep the attachment as a draft.",
+    );
   const count = line.match(
     /^(?:automatically )?(?:mark contacts? inactive|inactivate contacts?|retire contacts?)(?: automatically)? after (\d{1,3}|one|two|three|four|five|six|seven|eight|nine|ten) (?:unanswered|missed) calls?$/,
   );
@@ -176,24 +269,27 @@ function parse(text: string) {
     );
   }
   const role = line.match(
-    /^only (accountants?|owners?|controllers?|managers?|reviewers?) (?:can|may) reopen (?:a |the |an accounting )?periods?$/,
+    /^only (accountants?|owners?|controllers?|managers?|reviewers?) (?:can|may) reopen (?:a |the |an accounting )?periods?( with a reason)?$/,
   );
   if (role) {
     const who = role[1].replace(/s$/, "") + "s";
     return policy(
       "REOPEN",
       "CLOSE",
-      who,
+      who + (role[2] ?? ""),
       who,
       "Reopen request",
       "Closed period in the active company",
-      "Reopen and record the reason",
+      role[2]
+        ? "Reopen only with a recorded reason"
+        : "Reopen under the selected authority",
       "Deny other roles, revoked users and other companies.",
       "Allow " +
         who +
         " and deny " +
         (who === "owners" ? "accountants" : "owners") +
-        " and every other role at the screen and service. Preserve other entities and prior snapshots.",
+        " and every other role at the screen and service. Preserve other entities and prior snapshots." +
+        (role[2] ? " Reject an empty reason." : ""),
     );
   }
   // Reuse a stable action key for role changes outside the domain examples.
@@ -234,13 +330,17 @@ export function reviewRule(main: MainDocument, anchor: Anchor, input: string) {
   const matches = main.decisions.filter(
     (d) => d.id === decisionId || parse(d.description)?.key === next.key,
   );
-  const previous = matches[0]?.description;
+  const fromBrief = matches.length
+    ? []
+    : ruleSources(main.brief).filter((r) => r.key === next.key);
+  const previous = matches[0]?.description ?? fromBrief[0]?.source;
   const prior = previous ? parse(previous) : null;
   const row = main.requirements.find((x) => x.id === next.requirement);
   const old = row?.acceptanceCriteria.find((x) => x.id === next.criterion);
   const preset = details(next.requirement);
   const unsafe =
     matches.length > 1 ||
+    new Set(fromBrief.map((r) => r.value)).size > 1 ||
     (previous && prior?.key !== next.key) ||
     (old &&
       old.description !== prior?.check &&
@@ -394,4 +494,61 @@ export function lostRules(saved: MainDocument | null, draft: MainDocument) {
         : [rule.criterion];
     }) ?? []
   );
+}
+
+export function ruleSources(text: string) {
+  return text
+    .split(/(?:[.;](?=\s|$)|\n)/)
+    .map((s) => s.trim())
+    .filter((s) => s && s.length <= 500)
+    .map((s) => s + (text.includes(s + ".") ? "." : ""))
+    .flatMap((source) => {
+      const rule = parse(source);
+      return rule ? [{ ...rule, source }] : [];
+    });
+}
+export function recordedRules(main: MainDocument) {
+  return main.decisions.flatMap((d) => {
+    const rule = parse(d.description);
+    return rule ? [{ ...rule, source: d.description, id: d.id }] : [];
+  });
+}
+export function applyInstructions(main: MainDocument, gaps: string[]) {
+  const anchor = {
+    project: "local-proposal",
+    version: 0,
+    mainId: null,
+    hash: null,
+  };
+  const instructions = [...ruleSources(main.brief), ...recordedRules(main)];
+  const seen = new Set<string>();
+  let out = main;
+  for (const instruction of instructions) {
+    if (seen.has(instruction.key)) continue;
+    seen.add(instruction.key);
+    const others = instructions.filter((t) => t.key === instruction.key);
+    const conflict = others.some((x) => x.value !== instruction.value);
+    const proposal = reviewRule(out, anchor, instruction.source);
+    if (
+      conflict ||
+      !proposal ||
+      proposal.status === "manual" ||
+      !out.requirements.some((r) => r.id === instruction.requirement)
+    ) {
+      const question =
+        "Resolve " +
+        instruction.key.toLowerCase() +
+        " before staging. Check scope and competing instructions · " +
+        others.map((s) => s.source).join(" / ");
+      gaps.push(question);
+      out.questions.unshift({
+        id: "Q-RULE-" + instruction.key,
+        question,
+        blocking: true,
+      });
+      continue;
+    }
+    out = stageRule(out, anchor, proposal, "replace");
+  }
+  return out;
 }

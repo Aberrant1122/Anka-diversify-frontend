@@ -1,3 +1,4 @@
+import { financeScope } from "./finance-scope";
 import { scope } from "./discovery";
 import { sameAnchor, type Anchor } from "./decision-pilot";
 
@@ -14,6 +15,7 @@ export type Suggestion = {
 
 export function explore(brief: string): Suggestion {
   const { positive, negative } = scope(brief);
+  const context = financeScope(brief);
   const source = positive.trim();
   const transfer = source.match(
     /(?:^|[.!]\s+)([^,.\n]{1,65}?)\s+(?:lends?|loans?|rents? out|issues? on loan|checks? out)\s+([^,.]{1,90}?)(?:\s+to\s+([^,.]{1,45}?))?(?=\s+during\b|,|\.|$)/i,
@@ -78,14 +80,11 @@ export function explore(brief: string): Suggestion {
       "What sets the due date and overdue escalation?",
     ];
   } else if (
-    /\b(?:finance|accounting|reconcil\w*|ledger|remittances?|receipts?)\b/i.test(
-      source,
-    )
+    context.finance ||
+    /\b(?:reconcil\w*|ledger|remittances?|receipts?)\b/i.test(source)
   ) {
-    const excluded = /invoic|bank|statement|match|reconcil|remittance/i.test(
-      negative,
-    );
-    d.actors = "Company bookkeeper and reviewer";
+    const excluded = context.noBank;
+    d.actors = "Company bookkeeper, accountant and authorized reviewer";
     d.records =
       "Company, period, source reference, amount, exception and report revision";
     d.normal = excluded
@@ -98,16 +97,14 @@ export function explore(brief: string): Suggestion {
       "Show the company reviewer the unresolved count and affected report. Keep posting and sends off.";
     d.recovery =
       "Reopen the same batch. Recheck reference totals before retrying. Preserve the previous report.";
-    d.questions = [
-      excluded
-        ? "Is a separate approved data source available for the excluded inputs?"
-        : "Which source proves receipt eligibility and the reporting date?",
-      "Which differences prevent closing?",
-      "Who can resolve an exception or reopen the period?",
-    ];
-    if (/dispatch\.com/i.test(brief) && /dispatch\.me/i.test(brief))
-      d.questions[0] =
-        "Dispatch.com and Dispatch.me differ. Which vendor and authorized export are confirmed?";
+    d.questions = context.questions;
+    if (context.refundOnly) {
+      d.normal =
+        "Find the original purchase → link supplier refund once → compare category and prior month.";
+      d.exception = "An unknown original or locked period requires review.";
+    } else if (!excluded)
+      d.normal =
+        "Choose company and account → preview bank and card rows → confirm warranty receipts, transfers and linked refunds → review exceptions → compare the monthly report by payer and expense category.";
   } else if (/\b(?:crm|leads?|contacts?|trainees?)\b/i.test(source)) {
     d.actors = "Agent and manager";
     d.records = "Contact, assignment version, open commitment and history";
@@ -168,18 +165,18 @@ export function omissions(source: string, d: Suggestion) {
     ]);
   if (
     /deposits?/i.test(positive) &&
-    /lend|borrow|loan|rent/i.test(positive) &&
+    /\b(?:lend|borrow|loan|rent)\w*/i.test(positive) &&
     !/deposit/i.test(negative)
   )
     requireTerms(["refund", "dispute"]);
   if (/damage/i.test(positive)) requireTerms(["damage", "dispute"]);
   if (/accounting|finance|ledger/i.test(positive))
     requireTerms(["company", "period", "report"]);
-  if (/invoic|bank|statement|match|reconcil|remittance/i.test(negative))
+  if (financeScope(source).noBank)
     gaps.push(
       "Dependent financial steps remain blocked until the missing source is resolved.",
     );
-  if (negative.trim())
+  if (negative.trim() && !financeScope(source).finance)
     gaps.push("Check exclusions against each step · " + negative.trim());
   if (/dispatch\.com/i.test(source) && /dispatch\.me/i.test(source))
     gaps.push("Vendor identity unresolved. No connector assumed.");

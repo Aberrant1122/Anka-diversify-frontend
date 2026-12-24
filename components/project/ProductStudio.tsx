@@ -21,6 +21,10 @@ import { documentText, researchPrompt } from "../../lib/studio-report";
 
 import { bindReview, policyWarnings } from "../../lib/bindings";
 import { lostRules } from "../../lib/decision-pilot";
+import { useStudioText } from "../../lib/studio-memory";
+import { MonthPreview } from "./MonthPreview";
+import { extractMonth, sampleMonth } from "../../lib/month-review";
+import { previewPolicy, verifyExamples } from "../../lib/verification";
 import { DecisionPilot } from "./DecisionPilot";
 import { JourneyPreview } from "./JourneyPreview";
 import {
@@ -266,15 +270,26 @@ function StudioBody({
   checking,
   error,
 }: Props) {
-  const [decisions, record] = useState(""),
+  const revision = view.documents.find((d) => d.id === view.head.mainId);
+  const anchor = {
+    project: projectId,
+    version: view.head.stateVersion,
+    mainId: view.head.mainId ?? null,
+    hash: revision?.contentHash ?? null,
+  };
+  const [decisions, record] = useStudioText(anchor, "history"),
     [scan, inspect] = useState<Inspection>([]),
     [resolutions, choose] = useState<Record<string, string>>({});
   const [mapping, map] = useState("");
   const readId = useRef(0);
   const [tab, go] = useState(0),
-    [goal, edit] = useState(brief || main?.brief || ""),
-    [research, enter] = useState(""),
-    [custom, define] = useState(""),
+    [goal, edit, canRecover] = useStudioText(
+      anchor,
+      "brief",
+      brief || main?.brief || "",
+    ),
+    [research, enter] = useStudioText(anchor, "research"),
+    [custom, define] = useStudioText(anchor, "custom"),
     [packet, paste] = useState(""),
     [notice, say] = useState(""),
     [choice, pick] = useState(""),
@@ -290,7 +305,7 @@ function StudioBody({
     decisions,
     custom,
   };
-  const revision = view.documents.find((d) => d.id === view.head.mainId);
+
   const result = (() => {
     try {
       return compileProduct(
@@ -365,11 +380,14 @@ function StudioBody({
         stateVersion: view.head.stateVersion,
         mainId: view.head.mainId,
         architectureId: view.head.architectureId,
-        mainHash: revision?.contentHash,
-        source: existing && !dirty ? "current" : "proposal",
+        mainHash:
+          existing && main && !dirty ? revision?.contentHash : undefined,
+        baseMainHash: revision?.contentHash,
+        source: existing && main && !dirty ? "current" : "proposal",
         policyWarnings: warnings,
         proposedUnits: binding instanceof Error ? [] : binding?.units,
-        unresolved:
+        unresolved: true,
+        exportBlocked:
           lost.length > 0 || (!existing && pending) || binding instanceof Error,
         ...handoff(active, reports, scan),
       }
@@ -397,8 +415,26 @@ function StudioBody({
           checks,
         )
       : "";
-  const flow =
-    draft?.selected.find((x) => x.id === choice) || draft?.selected[0];
+  const previewFlows =
+    existing && main
+      ? main.requirements.flatMap((r) => {
+          const f =
+            catalog.find((f) => "REQ-DV-" + f.id.toUpperCase() === r.id) ??
+            draft?.selected.find(
+              (f) => "REQ-DV-" + f.id.toUpperCase() === r.id,
+            );
+          return f ? [f] : [];
+        })
+      : (draft?.selected ?? []);
+  const flow = previewFlows.find((f) => f.id === choice) ?? previewFlows[0];
+  const policy = active ? previewPolicy(active) : null;
+  const month = extractMonth(existing && main ? main.brief : goal);
+  const financePreview = !!active?.requirements.some(
+    (r) => r.id === "REQ-DV-CLOSE" || r.id === "REQ-DV-WARRANTY",
+  );
+  const exampleTests = financePreview ? verifyExamples() : [];
+  const simulationBlocked =
+    !!policy?.blocked || (!existing && (pending || lost.length > 0));
   const scenario = details(flow?.id ?? "");
   function attempt(fn: () => void) {
     try {
@@ -436,226 +472,231 @@ function StudioBody({
         ))}
       </nav>
       <p className="text-xs">
-        Session inputs are temporary. Download the input packet before leaving
-        or saving a revision. No actions run in other products.
+        {canRecover
+          ? "Text drafts recover in this tab for the current account, project and revision."
+          : "Text stays in memory. Download inputs before refreshing."}{" "}
+        Save Main for a lasting record. No actions run in other products.
       </p>
-      {tab === 0 && (
-        <>
-          <div className={wrap}>
-            {[
-              [
-                "Project delivery",
-                "Marketing project work with design approvals and newsletter scheduling",
-              ],
-              [
-                "Sales CRM",
-                "Shared sales CRM with manual contact cleanup and appointment-only trainees",
-              ],
-              [
-                "Finance",
-                "Multi-company accounting and finance with an HVAC pilot, work orders, warranty payments, credit cards and monthly reporting",
-              ],
-            ].map(([name, example]) => (
-              <button
-                key={name}
-                className={button}
-                type="button"
-                onClick={() => {
-                  edit(goal.trim() ? goal.trim() + "\n" + example : example);
-                  set(null);
-                  setExisting(false);
-                }}
-              >
-                + {name}
-              </button>
-            ))}
-          </div>
-          <label className="block font-semibold">
-            What should the product let people do?
-            <textarea
-              className={field}
-              rows={3}
-              value={goal}
-              onChange={(e) => {
-                edit(e.target.value);
-                setExisting(false);
-              }}
-            />
-          </label>
-          <div className={wrap}>
+      <div hidden={tab !== 0} className="space-y-4">
+        <div className={wrap}>
+          {[
+            [
+              "Project delivery",
+              "Marketing project work with design approvals and newsletter scheduling",
+            ],
+            [
+              "Sales CRM",
+              "Shared sales CRM with manual contact cleanup and appointment-only trainees",
+            ],
+            [
+              "Finance",
+              "Multi-company accounting and finance with an HVAC pilot, work orders, warranty payments, credit cards and monthly reporting",
+            ],
+          ].map(([name, example]) => (
             <button
-              type="button"
+              key={name}
               className={button}
+              type="button"
               onClick={() => {
-                setExisting(false);
+                edit(goal.trim() ? goal.trim() + "\n" + example : example);
                 set(null);
+                setExisting(false);
               }}
             >
-              Suggest from brief
+              + {name}
             </button>
+          ))}
+        </div>
+        <label className="block font-semibold">
+          What should the product let people do?
+          <textarea
+            className={field}
+            rows={3}
+            value={goal}
+            onChange={(e) => {
+              edit(e.target.value);
+              set(null);
+              setExisting(false);
+            }}
+          />
+        </label>
+        <div className={wrap}>
+          <button
+            type="button"
+            className={button}
+            onClick={() => {
+              setExisting(false);
+              set(null);
+            }}
+          >
+            Suggest from brief
+          </button>
+          <button
+            type="button"
+            disabled={!reports.length}
+            className={button}
+            onClick={() => {
+              setExisting(false);
+              set(
+                discover(
+                  goal,
+                  reports.flatMap((r) => r.paths),
+                ),
+              );
+            }}
+          >
+            Include repository hints
+          </button>
+        </div>
+        <DecisionPilot
+          key={JSON.stringify([
+            projectId,
+            view.head.stateVersion,
+            revision?.contentHash,
+          ])}
+          anchor={{
+            project: projectId,
+            version: view.head.stateVersion,
+            mainId: view.head.mainId ?? null,
+            hash: revision?.contentHash ?? null,
+          }}
+          main={main}
+          draft={draft?.main}
+          onInclude={(line) => {
+            define([custom, line].filter(Boolean).join("\n"));
+            setExisting(false);
+          }}
+          brief={goal}
+          approved={
+            !!revision &&
+            !!view.head.approvalId &&
+            view.approvals?.some(
+              (a) => a.id === view.head.approvalId && a.mainId === revision.id,
+            )
+          }
+          dirty={dirty}
+          blocked={disabled || !draft || !!(main && brief !== main.brief)}
+          onDraft={(next) => {
+            onDraft(next);
+            map("");
+            setExisting(true);
+          }}
+        />
+        <label className="block">
+          Decisions from your project · one key | decision per line
+          <textarea
+            aria-label="Decision history"
+            className={field}
+            rows={2}
+            placeholder="scope | Keep role grants explicit"
+            value={decisions}
+            onChange={(e) => {
+              record(e.target.value);
+              setExisting(false);
+            }}
+          />
+        </label>
+        {main?.decisions.map((d) => (
+          <p key={d.id}>
+            {d.id} · {d.description}
+          </p>
+        ))}
+        {aiDiscovery ? (
+          <>
             <button
               type="button"
-              disabled={!reports.length}
               className={button}
+              disabled={
+                !draft ||
+                lost.length > 0 ||
+                disabled ||
+                dirty ||
+                pending ||
+                (existing && issues.length > 0)
+              }
+              onClick={() =>
+                aiDiscovery(
+                  goal,
+                  JSON.stringify({
+                    decisions: active?.decisions,
+                    custom,
+                    preserveCurrent: issues
+                      .filter((x) => resolutions[keyFor(x)] === "keep")
+                      .map((x) => [x.key, x.id]),
+                    acceptedEdits: issues
+                      .filter((x) => resolutions[keyFor(x)] === "replace")
+                      .map((x) => [x.key, x.next]),
+                    research: draft?.main.legacySources,
+                    selected: ids,
+                  }),
+                )
+              }
+            >
+              Generate a new Main revision with AI
+            </button>
+            <p>
+              Uses the configured provider and saves a draft revision. Save
+              pending editor changes first. To retain new research citations,
+              stage the specification and save Main before generation. Approval
+              stays separate.
+            </p>
+          </>
+        ) : (
+          <p>
+            Local suggestions only. Use the discovery brief in Chat &amp; Codex
+            for AI review.
+          </p>
+        )}
+        <p>
+          Suggested workflows · select only those in scope. File names are
+          hints.
+        </p>
+        <div className={wrap}>
+          {catalog.map((f) => (
+            <button
+              type="button"
+              key={f.id}
+              className={button}
+              aria-pressed={ids.includes(f.id)}
               onClick={() => {
                 setExisting(false);
                 set(
-                  discover(
-                    goal,
-                    reports.flatMap((r) => r.paths),
-                  ),
+                  ids.includes(f.id)
+                    ? ids.filter((x) => x !== f.id)
+                    : [...ids, f.id],
                 );
               }}
             >
-              Include repository hints
+              {f.name}
             </button>
-          </div>
-          <DecisionPilot
-            key={JSON.stringify([
-              projectId,
-              view.head.stateVersion,
-              revision?.contentHash,
-            ])}
-            anchor={{
-              project: projectId,
-              version: view.head.stateVersion,
-              mainId: view.head.mainId ?? null,
-              hash: revision?.contentHash ?? null,
-            }}
-            main={main}
-            brief={goal}
-            approved={
-              !!revision &&
-              !!view.head.approvalId &&
-              view.approvals?.some(
-                (a) =>
-                  a.id === view.head.approvalId && a.mainId === revision.id,
-              )
-            }
-            dirty={dirty}
-            blocked={disabled || !!(main && brief !== main.brief)}
-            onDraft={(next) => {
-              onDraft(next);
-              map("");
-              setExisting(true);
+          ))}
+        </div>
+        <label className="block">
+          Custom journeys · key | name | actor | step &gt; step | exception |
+          expected result
+          <textarea
+            rows={2}
+            placeholder="renew | Renew loan | Reader | Open loan > Extend due date | Reserved copy | Renew only eligible loans"
+            className={field}
+            value={custom}
+            onChange={(e) => {
+              define(e.target.value);
+              setExisting(false);
             }}
           />
-          <label className="block">
-            Decisions from your project · one key | decision per line
-            <textarea
-              aria-label="Decision history"
-              className={field}
-              rows={2}
-              placeholder="scope | Keep role grants explicit"
-              value={decisions}
-              onChange={(e) => {
-                record(e.target.value);
-                setExisting(false);
-              }}
-            />
-          </label>
-          {main?.decisions.map((d) => (
-            <p key={d.id}>
-              {d.id} · {d.description}
-            </p>
-          ))}
-          {aiDiscovery ? (
-            <>
-              <button
-                type="button"
-                className={button}
-                disabled={
-                  !draft ||
-                  lost.length > 0 ||
-                  disabled ||
-                  dirty ||
-                  pending ||
-                  (existing && issues.length > 0)
-                }
-                onClick={() =>
-                  aiDiscovery(
-                    goal,
-                    JSON.stringify({
-                      decisions: active?.decisions,
-                      custom,
-                      preserveCurrent: issues
-                        .filter((x) => resolutions[keyFor(x)] === "keep")
-                        .map((x) => [x.key, x.id]),
-                      acceptedEdits: issues
-                        .filter((x) => resolutions[keyFor(x)] === "replace")
-                        .map((x) => [x.key, x.next]),
-                      research: draft?.main.legacySources,
-                      selected: ids,
-                    }),
-                  )
-                }
-              >
-                Generate a new Main revision with AI
-              </button>
-              <p>
-                Uses the configured provider and saves a draft revision. Save
-                pending editor changes first. To retain new research citations,
-                stage the specification and save Main before generation.
-                Approval stays separate.
-              </p>
-            </>
-          ) : (
+        </label>
+        {draft && (
+          <>
             <p>
-              Local suggestions only. Use the discovery brief in Chat &amp;
-              Codex for AI review.
+              {draft.main.requirements.length} proposed workflows ·{" "}
+              {draft.gaps.length} dependencies to consider
             </p>
-          )}
-          <p>
-            Suggested workflows · select only those in scope. File names are
-            hints.
-          </p>
-          <div className={wrap}>
-            {catalog.map((f) => (
-              <button
-                type="button"
-                key={f.id}
-                className={button}
-                aria-pressed={ids.includes(f.id)}
-                onClick={() => {
-                  setExisting(false);
-                  set(
-                    ids.includes(f.id)
-                      ? ids.filter((x) => x !== f.id)
-                      : [...ids, f.id],
-                  );
-                }}
-              >
-                {f.name}
-              </button>
+            {draft.gaps.map((x) => (
+              <p key={x}>{x}</p>
             ))}
-          </div>
-          <label className="block">
-            Custom journeys · key | name | actor | step &gt; step | exception |
-            expected result
-            <textarea
-              rows={2}
-              placeholder="renew | Renew loan | Reader | Open loan > Extend due date | Reserved copy | Renew only eligible loans"
-              className={field}
-              value={custom}
-              onChange={(e) => {
-                define(e.target.value);
-                setExisting(false);
-              }}
-            />
-          </label>
-          {draft && (
-            <>
-              <p>
-                {draft.main.requirements.length} proposed workflows ·{" "}
-                {draft.gaps.length} dependencies to consider
-              </p>
-              {draft.gaps.map((x) => (
-                <p key={x}>{x}</p>
-              ))}
-            </>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </div>
       {tab === 1 && (
         <>
           <p>
@@ -687,7 +728,13 @@ function StudioBody({
       {result instanceof Error && (!existing || tab < 2 || tab === 3) && (
         <p role="alert">{result.message}</p>
       )}
-      {tab === 3 && flow && draft && (
+      {tab === 3 && !flow && (
+        <p>
+          No matching prototype. Review the current requirements in
+          Specification.
+        </p>
+      )}
+      {tab === 3 && flow && (
         <>
           <select
             className={field}
@@ -695,14 +742,28 @@ function StudioBody({
             value={flow.id}
             onChange={(e) => pick(e.target.value)}
           >
-            {draft.selected.map((f) => (
+            {previewFlows.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
               </option>
             ))}
           </select>
-          {scenario ? (
-            <JourneyPreview key={scenario.id} flow={scenario} />
+          {flow.id === "close" && policy ? (
+            <MonthPreview
+              key={JSON.stringify([month, policy])}
+              start={month ?? sampleMonth}
+              fromBrief={!!month}
+              reopenRole={policy.reopenRole}
+              recognition={policy.recognition}
+              blocked={simulationBlocked}
+            />
+          ) : scenario ? (
+            <JourneyPreview
+              key={JSON.stringify([scenario.id, policy])}
+              flow={scenario}
+              full={policy?.full}
+              disabledRule={simulationBlocked}
+            />
           ) : (
             <Prototype key={JSON.stringify(flow)} flow={flow} />
           )}
@@ -875,6 +936,20 @@ function StudioBody({
       )}
       {tab === 5 && (
         <>
+          {financePreview && (
+            <section className="space-y-2 rounded-xl border p-3">
+              <h3 className="font-semibold">Finance example checks</h3>
+              <p className="text-sm">
+                Synthetic component tests only. Repository implementation, real
+                balances and accountant acceptance remain unverified.
+              </p>
+              {exampleTests.map((t) => (
+                <p key={t.name}>
+                  {t.passed ? "Passed" : "Failed"} · {t.name}
+                </p>
+              ))}
+            </section>
+          )}
           <label className="block">
             Inspect selected source and tests locally
             <input
@@ -977,18 +1052,32 @@ function StudioBody({
             <button
               type="button"
               className={button}
-              disabled={!plan || plan.unresolved}
+              disabled={!plan || plan.exportBlocked}
               onClick={() =>
-                save("codex-scope.json", JSON.stringify(plan, null, 2))
+                save(
+                  "codex-scope.json",
+                  JSON.stringify(
+                    {
+                      ...plan,
+                      localExamples: exampleTests,
+                      implementationVerified: false,
+                      acceptanceVerified: false,
+                    },
+                    null,
+                    2,
+                  ),
+                )
               }
             >
               Download scoped Codex tasks
             </button>
           </div>
           <p>
-            Download the input JSON for ChatGPT. Keep project and version
-            unchanged. Return only the input fields. Review private content
-            before sharing. Imported suggestions never grant approval.
+            The exported tasks are for review only. Open questions, missing
+            sources and approval requirements remain in the packet. Download the
+            input JSON for ChatGPT. Keep project and version unchanged. Return
+            only the input fields. Review private content before sharing.
+            Imported suggestions never grant approval.
           </p>
           <button
             type="button"

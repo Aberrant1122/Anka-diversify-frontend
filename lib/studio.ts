@@ -1,3 +1,7 @@
+import { taskContext } from "./task-context";
+import { financeScope, dependencies, financeEvidence } from "./finance-scope";
+import { applyInstructions } from "./decision-pilot";
+import { extractMonth, expectedMonth } from "./month-review";
 import {
   benchmarks,
   decisionInput,
@@ -118,6 +122,8 @@ export const catalog = [
   ...flows.filter((f) => f.id !== "custom"),
 ];
 export function discover(brief: string, paths: string[]) {
+  const finance = financeScope(brief);
+  if (finance.finance) return finance.ids;
   const { positive, negative, domains } = scope(brief);
   const ids = new Set(domains.flatMap((c) => c.ids));
   const names = paths.slice(0, 30000).map((p) =>
@@ -250,7 +256,8 @@ export function compileProduct(
     new Set(selected.map((f) => f.id)).size !== selected.length
   )
     throw Error("Choose at least one workflow and use unique keys.");
-  const main: MainDocument = {
+  const context = financeScope(brief);
+  let main: MainDocument = {
     schemaVersion: 1,
     brief: brief.trim(),
     purpose: brief.trim(),
@@ -273,7 +280,19 @@ export function compileProduct(
   };
   const gaps: string[] = [];
   const { negative } = scope(brief);
-  if (negative.trim())
+  if (context.finance) {
+    main.exclusions.push(
+      ...context.excluded.map((x) => "Limit · " + x),
+      ...context.deferred.map((x) => "Deferred · " + x),
+    );
+    main.constraints.push(
+      "Comparison only. No external submission, live posting or payment. Keep approved exports and source evidence by account and period.",
+    );
+    if (context.noBank)
+      gaps.push(
+        "Statement-dependent work is blocked until an approved source is identified.",
+      );
+  } else if (negative.trim())
     main.exclusions.push("Explicit limits · " + negative.trim());
   if (!main.legacySources.length)
     gaps.push(
@@ -366,7 +385,7 @@ export function compileProduct(
           })),
     });
     main.questions.push({ id: "Q-" + k, question: f.question, blocking: true });
-    for (const dep of f.dependencies)
+    for (const dep of dependencies(f.id, f.dependencies, ids))
       if (!selected.some((s) => s.id === dep))
         gaps.push(
           f.name + " · consider " + catalog.find((x) => x.id === dep)?.name,
@@ -381,6 +400,90 @@ export function compileProduct(
       "Which transitions trigger notifications or external integrations? Confirm recipients, retry limits, costs and manual fallback.",
     blocking: true,
   });
+  if (context.finance) {
+    const add = (flow: string, key: string, description: string) => {
+      const row = main.requirements.find((r) => r.id === "REQ-DV-" + flow);
+      row?.acceptanceCriteria.push({
+        id: "AC-DV-" + flow + "-" + key,
+        description,
+      });
+    };
+    add(
+      "BANK",
+      "MAPPING",
+      "Preview bank and card CSV and XLSX by permitted company, account, month and currency. Map dates, debit, credit or signed amount. Reject invalid columns with a correction path.",
+    );
+    add(
+      "BANK",
+      "REPLAY",
+      "Replay adds zero rows. Hold conflicting amounts under a stable account reference. Preserve two genuine equal purchases.",
+    );
+    add(
+      "QUEUE",
+      "EVIDENCE",
+      "Show one exception queue with original evidence, payer alias, category, reviewer and prior decision. Explicitly approve merchant rules and reject stale edits.",
+    );
+    add(
+      "RECONCILE",
+      "BALANCES",
+      "Match opening balance plus activity against each statement, including held items and excluding duplicate copies. Require full account coverage.",
+    );
+    add(
+      "CLOSE",
+      "REPORT",
+      "Compare eligible receipts by payer minus net expenses by category to each reported line. Export a versioned Excel or PDF draft with evidence. Hold differences even if net profit matches.",
+    );
+    add(
+      "CLOSE",
+      "REVISIONS",
+      "Finalization requires coverage and cleared exceptions. Keep each signed version immutable. Require fresh review after a linked correction.",
+    );
+    add(
+      "INVOICE",
+      "DRAFT",
+      "Review the PDF, payer address and amount. Preserve rejection history and require manual submission proof without authorized integration. Pilot sending stays off.",
+    );
+    add(
+      "JOBS",
+      "IDENTITY",
+      "Verify provider and permitted export before connecting. One completed job yields one billable reference across retries.",
+    );
+    for (const item of financeEvidence(brief))
+      add(item.flow, item.key, item.check);
+    const month = extractMonth(brief);
+    if (month) add("CLOSE", "EXAMPLE", expectedMonth(month));
+    else if (/\b(?:receipts?|refund|purchase)\s*(?:of )?\$?\d/i.test(brief))
+      gaps.push(
+        "Confirm the amounts for receipts, purchase, settlement, linked refund and unidentified deposit. Missing values are unknown.",
+      );
+    main.questions = context.questions.map((question) => ({
+      id:
+        "Q-DV-FINANCE-" +
+        (question.startsWith("Dispatch")
+          ? "VENDOR"
+          : question.startsWith("Is a")
+            ? "INPUT"
+            : question.startsWith("Which original")
+              ? "REFUND"
+              : question.startsWith("Which company")
+                ? "ENTITY"
+                : question.startsWith("Which dates")
+                  ? "DATES"
+                  : "ACCESS"),
+      question,
+      blocking: true,
+    }));
+    gaps.push(...context.remaining.map((q) => "Next review · " + q));
+  }
+  main = applyInstructions(main, gaps);
+  if (main.questions.length > 3 && context.finance) {
+    const remaining = main.questions.splice(3);
+    for (const item of remaining)
+      main.constraints.push(
+        "Next review required · " + item.id + " · " + item.question,
+      );
+    gaps.push("Further questions require another review before approval.");
+  }
   if (new TextEncoder().encode(JSON.stringify(main)).length > 256000)
     throw Error("Split the proposal into smaller changes before staging.");
   return { main, selected, gaps: [...new Set(gaps)] };
@@ -399,6 +502,7 @@ export function blueprint(
     overview: "Proposed design · " + main.purpose,
     components: main.requirements.map((r) => {
       const w = details(r.id);
+      const context = taskContext(main, r.id);
       return {
         id: "COMP-" + r.id.slice(4),
         description:
@@ -406,7 +510,9 @@ export function blueprint(
           " · " +
           (w
             ? w.name + " · Fields · " + w.fields.join(", ") + " · " + w.record
-            : r.description),
+            : r.description +
+              " · Proposed fields · " +
+              context.fields.join(", ")),
       };
     }),
     interfaces: main.requirements.map((r) => {
@@ -448,9 +554,20 @@ export function blueprint(
             ]
           : [];
       }),
+      ...main.requirements
+        .filter((r) => r.id.startsWith("REQ-DV-USER-"))
+        .map((r) => {
+          const task = taskContext(main, r.id);
+          return (
+            r.id + " · " + task.actors.join(" / ") + " · " + task.permission
+          );
+        }),
       "Validate role and tenant on the server. Recheck revoked sessions and deny cross-project reads. Redact logs.",
     ],
     operations: [
+      ...main.requirements
+        .filter((r) => r.id.startsWith("REQ-DV-USER-"))
+        .map((r) => r.id + " · Recover · " + taskContext(main, r.id).recovery),
       "Reuse existing hosting. Measure throughput, queue age and storage. Estimate monthly compute, storage and provider calls before scaling.",
       "Use an outbox for approved integrations, bounded retries and manual replay by request ID.",
       "Test a restore before migration. Release behind a flag, compare error rates, disable new writes and restore the prior build on regression.",

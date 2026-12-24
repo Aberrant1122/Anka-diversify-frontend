@@ -5,7 +5,8 @@ import type {
 } from "./workspace-api";
 import type { Inventory } from "./product-review";
 import { catalog } from "./studio";
-import { deliveryPlan, details } from "./discovery";
+import { taskContext } from "./task-context";
+import { deliveryPlan } from "./discovery";
 
 export type Source = { path: string; body: string };
 const supported =
@@ -200,20 +201,19 @@ export function handoff(
       .filter((s) => s.findings.some((f) => f.requirement === t.requirement))
       .map((s) => s.path);
     const id = t.requirement.replace(/^REQ-DV-/, "").toLowerCase();
-    const w = details(t.requirement);
+    const context = taskContext(main, t.requirement);
     // Reference workflows can depend on each other in both directions.
     // Keep these links visible without turning cycles into execution order.
     const pattern = catalog.find((f) => f.id === id);
-    const related = (pattern?.dependencies ?? []).map(
-      (d) => "REQ-DV-" + d.toUpperCase(),
-    );
+    const related = t.dependsOn.length
+      ? t.dependsOn
+      : (pattern?.dependencies ?? []).map((d) => "REQ-DV-" + d.toUpperCase());
     return {
       ...t,
       sourceHints: evidence,
       related,
-      screen: pattern?.name,
-      fields: w?.fields,
-      actors: w?.actors ?? pattern?.roles,
+      ...context,
+      rollback: context.recovery ?? t.rollback,
       missing: related.filter(
         (id) => !main.requirements.some((r) => r.id === id),
       ),
@@ -221,6 +221,23 @@ export function handoff(
   });
   return {
     mode: "REVIEW_ONLY",
+    reviewBlockers: [
+      ...main.questions.filter((q) => q.blocking).map((q) => q.id),
+      ...tasks.flatMap((t) =>
+        t.missing.map((m) => t.requirement + " needs " + m),
+      ),
+      ...tasks.flatMap((t) =>
+        t.tests
+          .filter((c) => !c.linked)
+          .map((c) => c.criterion + " differs from its decision"),
+      ),
+      ...tasks
+        .filter((t) => !t.candidates.length)
+        .map((t) => t.requirement + " has no inspected source candidates"),
+      "Require exact approved document versions and executable evidence before implementation.",
+    ],
+    constraints: main.constraints,
+    references: main.legacySources,
     executionAuthorized: false,
     scope: main.purpose,
     decisions: main.decisions,

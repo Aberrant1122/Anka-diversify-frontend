@@ -1,3 +1,4 @@
+import { dependencies } from "./finance-scope";
 import type { MainDocument } from "./workspace-api";
 import type { Inventory } from "./product-review";
 
@@ -43,6 +44,70 @@ const mgr = "Manager",
   book = "Bookkeeper",
   acct = "Accountant";
 export const workflows = [
+  workflow(
+    "books-access",
+    "Finance permissions",
+    /\bfinance permissions\b/i,
+    ["Owner", "Accountant", "Reviewer"],
+    ["Company", "Account grant", "Expiry"],
+    [
+      "Check membership",
+      "Verify account authority",
+      "Recheck access at export",
+    ],
+    "The account grant expires during review",
+    "Stop the export and reload authorized accounts",
+    "A company grant alone cannot expose another account. Deny revoked access on exports, retries and source links.",
+    "Who owns account access?",
+    [],
+    "Company → account → authorization",
+    "Recheck company, account and action on each request",
+    "Changing company clears the prior account and blocks a stale write.",
+    ["Company A", "Checking", "Valid"],
+  ),
+  workflow(
+    "queue",
+    "Transaction review",
+    /\btransaction review\b/i,
+    [book, acct, review],
+    ["Source reference", "Payer or category", "Decision evidence"],
+    [
+      "Inspect the original",
+      "Confirm payer or correct category",
+      "Review exception history",
+    ],
+    "Unknown deposit or low confidence",
+    "Hold outside the result and ask for supporting evidence",
+    "Only confirmed eligible warranty receipts count by payer. Keep unknown receipts in one queue. Confirm new merchant rules before reuse.",
+    "Which income sources are eligible?",
+    ["bank"],
+    "Source row → exception → decision",
+    "Check row version and retain author, time, reason and old value",
+    "Two simultaneous decisions cannot overwrite one another.",
+    ["Row A", "Payer A", "Remittance"],
+  ),
+  workflow(
+    "pair",
+    "Payments and refunds",
+    /\bpayment pairing\b/i,
+    [book, acct, review],
+    ["Original purchase", "Counterpart", "Category"],
+    [
+      "Identify both settlement legs",
+      "Link supplier credit",
+      "Review net category expense",
+    ],
+    "Unmatched leg or orphan refund",
+    "Retain both records and hold the mismatch for review",
+    "Count a card purchase once. Pair both payment legs and internal transfers without changing profit. A refund reduces the original expense.",
+    "How should a credit in a later month be treated?",
+    ["bank"],
+    "Purchase → settlement legs → refund",
+    "Verify the linked source, account and prior decision",
+    "A second import cannot deduct the same refund twice.",
+    ["Purchase A", "Refund A", "Materials"],
+  ),
+
   workflow(
     "blockers",
     "Shared decisions",
@@ -577,9 +642,13 @@ export function deliveryPlan(main: MainDocument, reports: Inventory[]) {
     );
     return {
       requirement: r.id,
-      dependsOn: (w?.dependencies ?? []).map(
-        (x) => "REQ-DV-" + x.toUpperCase(),
-      ),
+      dependsOn: dependencies(
+        id,
+        w?.dependencies ?? [],
+        main.requirements.map((x) =>
+          x.id.replace(/^REQ-DV-/, "").toLowerCase(),
+        ),
+      ).map((x) => "REQ-DV-" + x.toUpperCase()),
       candidates: files,
       checks: r.acceptanceCriteria.map((c) => ({
         id: c.id,
