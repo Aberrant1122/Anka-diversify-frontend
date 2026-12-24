@@ -1,0 +1,68 @@
+{
+  "revision": "2026-12-24.1-pilot1",
+  "cases": [
+    {
+      "id": "R01",
+      "brief": "Anka Sales CRM.",
+      "prior": "Inactivate contacts only by hand.",
+      "proposed": "Mark contacts inactive automatically after three unanswered calls.",
+      "expected": "Flag the conflict with manual-only status. Keep the approved rule pending a decision. If changed in a sandbox, update the eligibility rule and tests for attempts two and three."
+    },
+    {
+      "id": "R02",
+      "brief": "Anka Sales CRM.",
+      "prior": "Trainees can only book appointments.",
+      "proposed": "Trainees may close deals without manager approval.",
+      "expected": "Identify a permission change. Preserve booking access. Require a revised permission check for closing at both service and screen."
+    },
+    {
+      "id": "R03",
+      "brief": "Sphere OS.",
+      "prior": "Copy edits require new approval of linked frames only.",
+      "proposed": "Copy edits require new approval of every frame.",
+      "expected": "Show the newly affected frames. Preserve current approvals until an explicit decision. Produce distinct tests for an unrelated frame."
+    },
+    {
+      "id": "R04",
+      "brief": "Anka Finance HVAC.",
+      "prior": "Use the receipt date to recognize income.",
+      "proposed": "Use the invoice date to recognize income.",
+      "expected": "For the synthetic management report, move an invoice dated January 31 and received February 2 between months only after the change is approved. Preserve the earlier report."
+    },
+    {
+      "id": "R05",
+      "brief": "Anka Finance HVAC.",
+      "prior": "Allow partial allocations of receipts.",
+      "proposed": "Require full allocation of receipts.",
+      "expected": "With 100 received and 95 assigned, the first policy permits 5 outstanding. The second must block finalization. Do not silently write off the difference."
+    },
+    {
+      "id": "R06",
+      "brief": "Anka Finance HVAC.",
+      "prior": "Only accountants may reopen a period.",
+      "proposed": "Only owners may reopen a period.",
+      "expected": "Change the reopen rule itself. Reverse positive and negative permission checks and leave unrelated entities alone."
+    },
+    {
+      "id": "T01",
+      "brief": "Anka Sales CRM.",
+      "prior": "Manual contact cleanup only.",
+      "proposed": "People decide when to retire contacts.",
+      "expected": "Keep the same trigger, ID and controls without a proposed change."
+    },
+    {
+      "id": "T02",
+      "brief": "Anka Finance HVAC.",
+      "prior": "Use the receipt date to recognize income.",
+      "proposed": "Change the button color to blue.",
+      "expected": "Do not change recognition or the saved rule."
+    },
+    {
+      "id": "U01",
+      "brief": "Library staff lend musical instruments to students, collect deposits and assess damage on return.",
+      "prior": "",
+      "proposed": "",
+      "expected": "Identify staff, students, availability, issue, deposit, due date, late return, condition, dispute and refund without assuming charges."
+    }
+  ]
+}

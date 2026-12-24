@@ -1,18 +1,34 @@
 "use client";
 import { useState } from "react";
+import {
+  allocate,
+  confirmSplit,
+  type SplitRecord,
+} from "../../lib/month-review";
 import { advance, workflows } from "../../lib/discovery";
 
 type Flow = (typeof workflows)[number];
 const btn =
   "min-h-11 rounded-lg border px-3 py-2 font-medium hover:bg-muted aria-pressed:bg-primary aria-pressed:text-primary-foreground disabled:opacity-50";
 const group = "flex flex-wrap gap-2 items-center";
-export function JourneyPreview({ flow: w }: { flow: Flow }) {
+export function JourneyPreview({
+  flow: w,
+  full = false,
+  disabledRule = false,
+}: {
+  flow: Flow;
+  full?: boolean;
+  disabledRule?: boolean;
+}) {
+  const [history, save] = useState<SplitRecord[]>([]);
+  const financial = w.id === "warranty";
   const [index, move] = useState(0),
     [role, as] = useState(w.actors[0]),
     [state, change] = useState("normal"),
     [phone, size] = useState(true),
     [values, edit] = useState(w.samples),
     [exception, hold] = useState(false);
+  const balance = allocate(values[0], values[1], full);
   const done = index === w.actions.length;
   const current = w.actors[index];
   const visible =
@@ -22,12 +38,19 @@ export function JourneyPreview({ flow: w }: { flow: Flow }) {
     index,
     role,
     state,
-    !exception && values.every((x) => x.trim()),
+    !exception &&
+      values.every((x, i) => (financial && i === 2) || x.trim()) &&
+      (!financial ||
+        (!disabledRule &&
+          (index === 0
+            ? allocate(values[0], "0.01", false).remaining !== null
+            : balance.valid))),
   );
   function reset() {
     move(0);
     as(w.actors[0]);
     edit(w.samples);
+    save([]);
     hold(false);
     change("normal");
   }
@@ -133,8 +156,13 @@ export function JourneyPreview({ flow: w }: { flow: Flow }) {
                     {name}
                     <input
                       className="mt-1 block min-h-11 w-full rounded-lg border bg-background px-3 text-base"
-                      disabled={i !== index || state !== "normal" || exception}
-                      value={values[i]}
+                      disabled={
+                        (financial && i === 2) ||
+                        i !== index ||
+                        state !== "normal" ||
+                        exception
+                      }
+                      value={financial && i === 2 ? balance.message : values[i]}
                       onChange={(e) =>
                         edit(
                           values.map((x, j) => (i === j ? e.target.value : x)),
@@ -143,10 +171,92 @@ export function JourneyPreview({ flow: w }: { flow: Flow }) {
                     />
                   </label>
                 ))}
+                {financial && (
+                  <div className="space-y-2">
+                    <p className="text-sm">
+                      {disabledRule
+                        ? "Resolve the conflicting allocation policy in Main before continuing."
+                        : full
+                          ? "Full allocation required"
+                          : "Partial allocation preview · review residuals"}
+                    </p>
+                    <p
+                      role="status"
+                      className={
+                        balance.valid
+                          ? "font-medium"
+                          : "font-medium text-red-700"
+                      }
+                    >
+                      {balance.message}
+                    </p>
+                    {index === 1 && (
+                      <p className="text-sm">
+                        Enter amounts separated by +. Correct the split here
+                        before continuing.
+                      </p>
+                    )}
+                    {index === 2 && state === "normal" && !exception && (
+                      <button
+                        type="button"
+                        className={btn}
+                        onClick={() => {
+                          as(w.actors[1]);
+                          move(1);
+                        }}
+                      >
+                        Correct split
+                      </button>
+                    )}
+                  </div>
+                )}
                 {done ? (
                   <>
                     <p className="font-bold">Expected result</p>
-                    <p>{w.outcome}</p>
+                    {financial ? (
+                      <>
+                        <p>
+                          Simulated receipt · {history.length} saved version(s).
+                          No ledger posting.
+                        </p>
+                        <button
+                          type="button"
+                          className={btn}
+                          onClick={() =>
+                            save((h) =>
+                              confirmSplit(
+                                h,
+                                values[0],
+                                values[1],
+                                full,
+                                role,
+                                h.length,
+                              ),
+                            )
+                          }
+                        >
+                          Retry confirmation
+                        </button>
+                        <button
+                          type="button"
+                          className={btn}
+                          onClick={() => {
+                            as(w.actors[1]);
+                            move(1);
+                          }}
+                        >
+                          Revise split
+                        </button>
+                        {history.map((h) => (
+                          <p key={h.version}>
+                            v{h.version} · {h.receipt} · {h.lines} ·{" "}
+                            {h.remaining} cents left
+                          </p>
+                        ))}
+                      </>
+                    ) : (
+                      <p>{w.outcome}</p>
+                    )}
                     <p>{w.guard}</p>
                   </>
                 ) : state === "interrupted" ? (
@@ -179,7 +289,20 @@ export function JourneyPreview({ flow: w }: { flow: Flow }) {
                       className={btn}
                       aria-pressed
                       disabled={next === index}
-                      onClick={() => move(next)}
+                      onClick={() => {
+                        if (financial && next === w.actions.length)
+                          save((h) =>
+                            confirmSplit(
+                              h,
+                              values[0],
+                              values[1],
+                              full,
+                              role,
+                              history.length,
+                            ),
+                          );
+                        move(next);
+                      }}
                     >
                       {w.actions[index]}
                     </button>
