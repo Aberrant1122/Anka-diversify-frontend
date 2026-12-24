@@ -57,7 +57,9 @@ export function extractMonth(brief: string): Month | null {
     /\b(?:unknown|unidentified) deposit\s*(?:of |[:=] *)?/i,
   ];
   const amounts = fields.map((re) => {
-    const hits = [...brief.matchAll(new RegExp(re.source, "gi"))];
+    const hits = [...brief.matchAll(new RegExp(re.source, "gi"))].filter(
+      (match) => /^[$+\d-]/.test(brief.slice(match.index! + match[0].length)),
+    );
     if (hits.length !== 1) return null;
     const tail = brief.slice(hits[0].index! + hits[0][0].length);
     return cents(

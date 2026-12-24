@@ -321,3 +321,9 @@ test("Source-specific assertions and role checks survive task export", () => {
   assert(!t.tasks.some((x) => x.tests.some((k) => !k.linked)));
   assert(t.reviewBlockers.length);
 });
+test("An unpriced policy sentence does not hide a priced monthly example", () => {
+  const brief =
+    "Include confirmed warranty receipts, not every deposit appearing in a bank statement. Eligible receipts 1000, purchase 200, matching card settlement 200, refund 20 and one unidentified deposit of 70.";
+  assert.deepEqual(extractMonth(brief), sampleMonth);
+  assert.equal(extractMonth(brief + " Confirmed receipts 2000."), null);
+});
